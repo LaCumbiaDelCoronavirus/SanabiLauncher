@@ -212,6 +212,7 @@ proxy-banner-tooltip = Click to manage proxy profiles.
 
 connecting-status-proxy-unavailable = The proxy profile in use isn't working, so connecting is blocked. Fix it or pick another profile in the Proxy tab.
 connecting-status-login-expired = Your login has expired, so the game can't connect. Log in again and retry.
+connecting-status-update-error-insecure-engine = This server needs an engine version with known security problems, so the launcher won't start it. Wait for the server to update, then try again.
 
 ## Strings for the banner shown while a connection / content download runs in the background
 

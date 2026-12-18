@@ -453,7 +453,7 @@ public sealed class DataManager : ReactiveObject
         }
     }
 
-    private void InitializeCVars()
+    internal void InitializeCVars()
     {
         Debug.Assert(_configEntries.Count == 0);
 

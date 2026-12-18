@@ -10,4 +10,5 @@ public class UpdateException : Exception
 }
 
 public sealed class NoEngineForPlatformException(string message) : UpdateException(message);
+public sealed class InsecureEngineException(string message) : UpdateException(message);
 public sealed class NoModuleForPlatformException(string message) : UpdateException(message);

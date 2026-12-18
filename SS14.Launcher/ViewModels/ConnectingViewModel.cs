@@ -221,6 +221,7 @@ public partial class ConnectingViewModel : ViewModelBase
         return _updater.UpdateException switch
         {
             NoEngineForPlatformException => _loc.GetString("connecting-status-update-error-no-engine-for-platform"),
+            InsecureEngineException => _loc.GetString("connecting-status-update-error-insecure-engine"),
             NoModuleForPlatformException => _loc.GetString("connecting-status-update-error-no-module-for-platform"),
             _ => _loc.GetString("connecting-status-update-error",
                 ("err", _updater.UpdateException?.Message ?? _loc.GetString("connecting-status-update-error-unknown")))

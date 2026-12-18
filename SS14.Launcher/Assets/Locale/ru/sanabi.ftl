@@ -309,6 +309,7 @@ proxy-banner-tooltip = Нажмите, чтобы управлять профи�
 
 connecting-status-proxy-unavailable = Используемый профиль прокси не работает, поэтому подключение заблокировано. Исправьте его или выберите другой профиль на вкладке «Прокси».
 connecting-status-login-expired = Срок действия входа истёк, поэтому игра не может подключиться. Войдите снова и повторите попытку.
+connecting-status-update-error-insecure-engine = Этому серверу нужна версия движка с известными проблемами безопасности, поэтому лаунчер не запустит её. Дождитесь обновления сервера и повторите попытку.
 
 ## Strings for the banner shown while a connection / content download runs in the background
 
