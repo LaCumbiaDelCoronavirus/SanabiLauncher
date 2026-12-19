@@ -231,6 +231,10 @@ tab-sanabi-randomise-ping-delay = Рандомизировать задержк�
 # Strings for the "Sanabi" tab
 tab-sanabi-randomise-ping-delay-desc = При пинге сервера выполняется несколько пингов. Между этими запросами есть задержка. Когда эта опция выключена, задержка одинаковая (всегда одна и та же). Когда включена, задержка рандомизируется каждый раз. КТО-ТО попросил меня это закодить. Обычно это немного увеличивает время, необходимое для пинга сервера.
 # Strings for the "Sanabi" tab
+tab-sanabi-prioritise-downloads = Приоритет загрузок
+# Strings for the "Sanabi" tab
+tab-sanabi-prioritise-downloads-desc = Скачивать сервера и движок как можно быстрее: использовать больше соединений одновременно и придерживать остальной трафик лаунчера до конца загрузки. Отключите, если загрузки слишком замедляют всё остальное в вашей сети.
+# Strings for the "Sanabi" tab
 tab-sanabi-heading-visual = Визуал
 # Strings for the "Sanabi" tab
 tab-sanabi-acrylic-blur = Использовать эффект акрилового размытия для главной страницы
@@ -313,6 +317,7 @@ connecting-status-update-error-insecure-engine = Этому серверу ну�
 
 ## Strings for the banner shown while a connection / content download runs in the background
 
+connecting-status-reconnecting = Соединение потеряно, повторяем попытку… Всё уже скачанное сохранено.
 connecting-background = Скрыть
 connecting-background-tooltip = Продолжить загрузку в фоне. Игра запустится сама, когда всё будет готово.
 connecting-banner-tooltip = Нажмите, чтобы показать окно подключения.

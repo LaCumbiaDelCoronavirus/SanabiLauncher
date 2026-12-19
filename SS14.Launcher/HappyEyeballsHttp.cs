@@ -9,6 +9,7 @@ using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 using Serilog;
+using SS14.Launcher.Models.SanabiDownload;
 
 namespace SS14.Launcher;
 
@@ -51,7 +52,11 @@ public static class HappyEyeballsHttp
             ConnectCallback = OnConnect,
             AutomaticDecompression = DecompressionMethods.All,
             AllowAutoRedirect = autoRedirect,
-            // PooledConnectionLifetime = TimeSpan.FromSeconds(1)
+            // Covers the TLS handshake too, which hangs on broken VPNs even though connecting works.
+            ConnectTimeout = TimeSpan.FromSeconds(15),
+            // Don't hold on to old routes and DNS answers forever.
+            PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+            PooledConnectionIdleTimeout = TimeSpan.FromSeconds(30),
         };
     }
 
@@ -75,7 +80,7 @@ public static class HappyEyeballsHttp
             throw new Exception($"Host {context.DnsEndPoint.Host} resolved to no IPs!");
 
         // Sort as specified in the RFC, interleaving.
-        var ips = SortInterleaved(resolvedAddresses);
+        var ips = SanabiNetworkWatcher.PreferResponsive(SortInterleaved(resolvedAddresses));
 
         Debug.Assert(ips.Length > 0);
 
@@ -89,7 +94,7 @@ public static class HappyEyeballsHttp
 
             Log.Verbose("Successfully connected {EndPoint} to address: {Address}", endPoint, ips[index]);
 
-            return new NetworkStream(socket, ownsSocket: true);
+            return SanabiNetworkWatcher.Track(socket);
         }
         catch
         {
@@ -149,7 +154,7 @@ public static class HappyEyeballsHttp
         if (IPAddress.TryParse(host, out var ip))
             return [ip];
 
-        return await Dns.GetHostAddressesAsync(host, cancel).ConfigureAwait(false);
+        return await SanabiNetworkWatcher.ResolveAsync(host, Dns.GetHostAddressesAsync, cancel).ConfigureAwait(false);
     }
 
     private static IPAddress[] SortInterleaved(IPAddress[] addresses)

@@ -63,7 +63,7 @@ public sealed partial class Updater : ReactiveObject
         ServerBuildInformation buildInformation,
         CancellationToken cancel = default)
     {
-        return await GuardUpdateAsync(() => RunUpdate(buildInformation, cancel));
+        return await GuardUpdateAsync(() => SanabiRunDownloadsAsync(() => RunUpdate(buildInformation, cancel)));
     }
 
     public async Task<ContentLaunchInfo?> InstallContentBundleForLaunchAsync(
@@ -72,7 +72,7 @@ public sealed partial class Updater : ReactiveObject
         ContentBundleMetadata metadata,
         CancellationToken cancel = default)
     {
-        return await GuardUpdateAsync(() => InstallContentBundle(archive, zipHash, metadata, cancel));
+        return await GuardUpdateAsync(() => SanabiRunDownloadsAsync(() => InstallContentBundle(archive, zipHash, metadata, cancel)));
     }
 
     private async Task<T?> GuardUpdateAsync<T>(Func<Task<T>> func) where T : class
@@ -124,9 +124,12 @@ public sealed partial class Updater : ReactiveObject
 
         // ReSharper disable once UseAwaitUsing
         using var con = ContentManager.GetSqliteConnection();
-        var versionRowId = await Task.Run(
-            () => TouchOrDownloadContentUpdateTransacted(buildInfo, con, moduleManifest, cancel),
-            CancellationToken.None);
+        var versionRowId = await SanabiDownloadAlongsideEngineAsync(
+            buildInfo.EngineVersion,
+            () => Task.Run(
+                () => TouchOrDownloadContentUpdateTransacted(buildInfo, con, moduleManifest, cancel),
+                CancellationToken.None),
+            cancel);
 
         Log.Debug("Checking to cull old content versions...");
 
@@ -154,6 +157,10 @@ public sealed partial class Updater : ReactiveObject
 
         var versionId = await Task.Run(async () =>
         {
+            var bundleHash = Convert.ToHexString(TransformContentBundleZipHash(zipHash));
+            if (metadata.BaseBuild is not null && CheckExisting(con, new ServerBuildInformation { Hash = bundleHash }) == null)
+                await SanabiPrefetchContentAsync(metadata.GetBaseBuildInformation(), con, cancel);
+
             // ReSharper disable once UseAwaitUsing
             using var transaction = con.BeginTransaction();
 
@@ -245,6 +252,7 @@ public sealed partial class Updater : ReactiveObject
 
             Status = UpdateStatus.CommittingDownload;
 
+            SanabiFinishPrefetch(con);
             transaction.Commit();
 
             Log.Debug("Checking to cull old content versions...");
@@ -503,12 +511,14 @@ public sealed partial class Updater : ReactiveObject
         return versionId;
     }
 
-    private async Task<long> TouchOrDownloadContentUpdateTransacted(
+    internal async Task<long> TouchOrDownloadContentUpdateTransacted(
         ServerBuildInformation buildInfo,
         SqliteConnection con,
         Lazy<Task<EngineModuleManifest>> moduleManifest,
         CancellationToken cancel)
     {
+        await SanabiPrefetchContentAsync(buildInfo, con, cancel);
+
         // ReSharper disable once UseAwaitUsing
         using var transaction = con.BeginTransaction();
 
@@ -543,6 +553,7 @@ public sealed partial class Updater : ReactiveObject
             throw;
         }
 
+        SanabiFinishPrefetch(con);
         transaction.Commit();
 
         return versionId;
@@ -864,6 +875,9 @@ public sealed partial class Updater : ReactiveObject
 
     private void DownloadProgressCallback(long downloaded, long total)
     {
+        if (_hideEngineProgress)
+            return;
+
         Dispatcher.UIThread.Post(() => Progress = (downloaded, total, ProgressUnit.Bytes));
     }
 

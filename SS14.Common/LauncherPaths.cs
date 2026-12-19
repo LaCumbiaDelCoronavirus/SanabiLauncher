@@ -33,12 +33,16 @@ public static class LauncherPaths
     public static readonly string PathClientStderrLog = Path.Combine(DirLogs, ClientStderrLogName);
     public static readonly string PathPublicKey = Path.Combine(DirLauncherInstall, "signing_key");
     public static readonly string PathContentDb = Path.Combine(DirLocalData, "content.db");
-    public static readonly string PathOverrideAssetsDb = Path.Combine(DirLocalData, "override_assets.db");
 
     public static readonly string SanabiDirPath = Path.Combine(DirUserData, "sanabi");
     public static readonly string SanabiModsPath = Path.Combine(SanabiDirPath, "mods");
     public static readonly string SanabiExtractedModZipsPath = Path.Combine(SanabiDirPath, "extracted_mod_zips");
     public static readonly string SanabiModDataPath = Path.Combine(SanabiDirPath, "mod_specific_data");
+
+    /// <summary>
+    ///     Unfinished downloads, kept so they can be resumed.
+    /// </summary>
+    public static readonly string SanabiDownloadsPath = Path.Combine(SanabiDirPath, "downloads");
 
 
     public static readonly string SanabiIlParentPath = SanabiDirPath;

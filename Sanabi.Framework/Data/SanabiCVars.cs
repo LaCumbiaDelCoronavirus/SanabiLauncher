@@ -57,6 +57,13 @@ public static partial class SanabiCVars
     public static readonly CVarDef<bool> ConnectInBackground = CVarDef.Create("ConnectInBackground", true);
 
     /// <summary>
+    ///     Download over as many connections as is sensible, and hold back the launcher's other traffic meanwhile.
+    ///         When off, downloads use fewer connections, leaving more bandwidth to everything else. Takes effect from
+    ///         the next download.
+    /// </summary>
+    public static readonly CVarDef<bool> PrioritiseDownloads = CVarDef.Create("PrioritiseDownloads", true);
+
+    /// <summary>
     ///     In hub settings, do we use the hub(s) that the launcher uses
     ///         as default?
     ///

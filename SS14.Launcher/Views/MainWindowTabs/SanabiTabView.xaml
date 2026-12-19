@@ -231,6 +231,15 @@
                    Text="{loc:Loc tab-sanabi-randomise-ping-delay-desc}"
                    Margin="8"/>
 
+        <CheckBox VerticalAlignment="Center"
+                  Margin="4"
+                  IsChecked="{Binding PrioritiseDownloads}"
+                  Content="{loc:Loc tab-sanabi-prioritise-downloads}"/>
+        <TextBlock VerticalAlignment="Center"
+                   TextWrapping="Wrap"
+                   Text="{loc:Loc tab-sanabi-prioritise-downloads-desc}"
+                   Margin="8"/>
+
         <!-- VIS. START -->
 
         <TextBlock HorizontalAlignment="Center"

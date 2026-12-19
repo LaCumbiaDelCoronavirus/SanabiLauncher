@@ -3,6 +3,9 @@
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
 
+  # nix/package.nix builds this checkout, and that needs the Robust.LoaderApi submodule. Requires Nix 2.27 or newer.
+  inputs.self.submodules = true;
+
   outputs =
     { self, nixpkgs, ... }:
     let

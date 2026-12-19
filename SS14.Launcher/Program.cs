@@ -21,7 +21,6 @@ using SS14.Launcher.Models.Data;
 using SS14.Launcher.Models.ServerStatus;
 using SS14.Launcher.Models.EngineManager;
 using SS14.Launcher.Models.Logins;
-using SS14.Launcher.Models.OverrideAssets;
 using SS14.Launcher.Models.SanabiProxy;
 using SS14.Launcher.Utility;
 using TerraFX.Interop.Windows;
@@ -244,7 +243,6 @@ internal static class Program
         var authApi = new AuthApi(http, cfg);
         var hubApi = new HubApi(http);
         var launcherInfo = new LauncherInfoManager(http);
-        var overrideAssets = new OverrideAssetsManager(cfg, http, launcherInfo);
 
         var loginManager = new LoginManager(cfg, authApi);
         SanabiAuthManager.Initialize(cfg);
@@ -263,12 +261,11 @@ internal static class Program
         locator.RegisterConstant(new ServerListCache());
         locator.RegisterConstant(loginManager);
         locator.RegisterConstant(proxyManager);
-        locator.RegisterConstant(overrideAssets);
         locator.RegisterConstant(launcherInfo);
 
         CheckLauncherArchitecture(cfg, engineManager);
 
-        return AppBuilder.Configure(() => new App(overrideAssets))
+        return AppBuilder.Configure(() => new App())
             .UsePlatformDetect()
             .With(new FontManagerOptions
             {

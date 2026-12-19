@@ -89,15 +89,6 @@ You can put (one or more) images in 'SS14 Data folder -> launcher -> sanabi -> s
                    Text="{loc:Loc tab-options-verbose-launcher-logging-desc}"
                    Margin="8"/>
 
-        <CheckBox VerticalAlignment="Center"
-                  Margin="4"
-                  IsChecked="{Binding OverrideAssets}"
-                  Content="{loc:Loc tab-options-seasonal-branding}"/>
-        <TextBlock VerticalAlignment="Center"
-                   TextWrapping="Wrap"
-                   Text="{loc:Loc tab-options-seasonal-branding-desc}"
-                   Margin="8"/>
-
         <Button Click="OpenHubSettings"
             Content="{loc:Loc tab-options-hub-settings}"
             Margin="4"

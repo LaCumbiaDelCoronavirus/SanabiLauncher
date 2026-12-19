@@ -110,6 +110,27 @@ Never add a code path that falls back to a direct connection when a proxy is dow
 - **Game HTTP** — `SanabiConfig.GameProxy` → `SanabiGameProxy.Apply` sets `HttpClient.DefaultProxy` in the game
   process before the engine starts (the engine's `HttpClientHolder` leaves `Proxy` unset, so it inherits this).
 
+### Downloads
+
+Everything big goes through `SS14.Launcher/Models/SanabiDownload/`, launcher process only. Never `await` a response body
+directly: `HttpClient` has no timeout once the headers are in, so a dropped VPN hangs it forever.
+- **`SanabiDownloadSession`** — one per update. `RetryAsync` retries with backoff and gives up only after a while without
+  progress; its `SanabiDownloadAttempt` has `SendAsync`/`OpenBodyAsync`, which time out when the network goes quiet.
+  Local disk errors must not surface as `IOException` in there, that counts as network trouble (`SanabiDiskException`).
+- **`SanabiFileDownloader`** — engines, modules and content zips: parallel HTTP ranges, with a journal next to the partial
+  file in `LauncherPaths.SanabiDownloadsPath` so it resumes after a restart.
+- **`Updater.SanabiDownload.cs`** — manifest-based content. `SanabiPrefetchContentAsync` downloads blobs in parallel and
+  commits them about every second *before* the upstream transaction that installs the version, which then finds nothing
+  missing. `BatchQueue` shuffles files and lets idle connections steal work, as file sizes are unknown and very uneven.
+  Self-hosting game servers (`Acz`) get few connections: they only handle 5 requests at once by default.
+- **`SanabiNetworkWatcher`** — hooked into `HappyEyeballsHttp`. Closes connections whose local address disappeared (VPN
+  went down), remembers working DNS answers, avoids addresses that connect but never answer.
+- **`SanabiDownloadPriority`** — while a download runs with `SanabiCVars.PrioritiseDownloads` on, new background traffic
+  should wait for `WaitUntilIdleAsync` (bulky) or `EnterBackgroundRequestAsync` (small and visible in the UI).
+
+Measure changes with `dotnet run -c Release --project SS14.Launcher.DownloadBenchmark -- [ss14:// address] [--runs N]
+[--seconds N]`. It downloads a real server the pre-`SanabiDownload` way and the current way, in a temporary data directory.
+
 ### The patch-entry model
 
 Fork features are static methods tagged `[PatchEntry(PatchRunLevel.Engine | Content)]`
@@ -203,7 +224,7 @@ The launcher fetches a JSON document from `ConfigConstants.UrlLauncherInfo` (see
 deserialized into `LauncherInfoManager.LauncherInfoModel`
 (see [`SS14.Launcher/Models/LauncherInfoManager.cs`](SS14.Launcher/Models/LauncherInfoManager.cs)).
 This controls things like random flavour-text messages shown on the connecting screen, out-of-date
-detection, asset overrides, and the changelog shown when the launcher is out of date.
+detection, and the changelog shown when the launcher is out of date.
 
 If the endpoint is unreachable or returns invalid data, the launcher falls back to the JSON
 embedded in `SanabiGlobal.FallbackLauncherInfoData`
@@ -239,13 +260,6 @@ A real payload must **not** contain the `//` comments below.
   "allowedVersions": [
     "SANABI-220-7"
   ],
-
-  // Maps an internal asset name to an override file name to download from
-  // ConfigConstants.UrlAssetsBase, replacing it locally. A null value for a
-  // key is ignored (no override applied). Can be empty.
-  "overrideAssets": {
-    "some-asset-name": "override-file-name.dat"
-  },
 
   // Optional. Ordered list of changelog entries, shown top-to-bottom in a scrollable
   // list inside the "out of date" overlay (see MainWindowContent.xaml), each entry
@@ -294,7 +308,7 @@ A real payload must **not** contain the `//` comments below.
 
 ### Notes
 
-- All fields except `messages`, `allowedVersions`, and `overrideAssets` are optional and default
+- All fields except `messages` and `allowedVersions` are optional and default
   to an empty/blank value when omitted — the launcher must never crash or hard-fail on missing or
   malformed data from this endpoint, only degrade gracefully (skip the affected feature and log a
   warning).

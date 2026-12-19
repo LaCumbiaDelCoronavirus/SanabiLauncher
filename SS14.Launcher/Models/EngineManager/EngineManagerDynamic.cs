@@ -14,6 +14,7 @@ using NSec.Cryptography;
 using Serilog;
 using Splat;
 using SS14.Launcher.Models.Data;
+using SS14.Launcher.Models.SanabiDownload;
 using SS14.Launcher.Utility;
 
 namespace SS14.Launcher.Models.EngineManager;
@@ -140,21 +141,11 @@ public sealed partial class EngineManagerDynamic : IEngineManager
 
         Helpers.EnsureDirectoryExists(LauncherPaths.DirEngineInstallations);
 
+        // Only appears at its final place once complete.
         var downloadTarget = Path.Combine(LauncherPaths.DirEngineInstallations, $"{foundVersion.Version}.zip");
-        await using var file = File.Create(downloadTarget, 4096, FileOptions.Asynchronous);
-
-        try
-        {
-            await _http.DownloadToStream(buildInfo.Url, file, progress, cancel: cancel);
-        }
-        catch (OperationCanceledException)
-        {
-            // Don't leave behind garbage.
-            await file.DisposeAsync();
-            File.Delete(downloadTarget);
-
-            throw;
-        }
+        var downloaded = await DownloadBuildAsync(buildInfo.Url, buildInfo.Sha256, progress, cancel);
+        File.Move(downloaded, downloadTarget, overwrite: true);
+        SanabiFileDownloader.Discard(downloaded);
 
         _cfg.AddEngineInstallation(new InstalledEngineVersion(foundVersion.Version, buildInfo.Signature));
         _cfg.CommitConfig();
@@ -231,12 +222,10 @@ public sealed partial class EngineManagerDynamic : IEngineManager
 
         await ClearModuleDir(moduleDiskPath, moduleVersionDiskPath);
 
+        var downloaded = await DownloadBuildAsync(platformData.Url, platformData.Sha256, progress, cancel);
+
+        await using (var tempFile = File.OpenRead(downloaded))
         {
-            await using var tempFile = TempFile.CreateTempFile();
-            Log.Debug("Downloading into temp file: {TempFilePath}", tempFile.Name);
-
-            await _http.DownloadToStream(platformData.Url, tempFile, progress, cancel);
-
             // Verify signature.
             tempFile.Seek(0, SeekOrigin.Begin);
 
@@ -264,6 +253,8 @@ public sealed partial class EngineManagerDynamic : IEngineManager
 
             ExtractModule(moduleName, moduleVersionDiskPath, tempFile);
         }
+
+        SanabiFileDownloader.Discard(downloaded);
 
         _cfg.AddEngineModule(new InstalledEngineModule(moduleName, moduleVersion));
         _cfg.CommitConfig();
@@ -367,8 +358,11 @@ public sealed partial class EngineManagerDynamic : IEngineManager
 
     public async Task<EngineModuleManifest> GetEngineModuleManifest(CancellationToken cancel = default)
     {
-        return await ConfigConstants.RobustModulesManifest.GetFromJsonAsync<EngineModuleManifest>(_http, cancel) ??
-               throw new InvalidDataException();
+        return await _session.GetJsonAsync<EngineModuleManifest>(
+            _http,
+            ConfigConstants.RobustModulesManifest,
+            cancel,
+            cacheName: "modules");
     }
 
     public async Task DoEngineCullMaybeAsync(SqliteConnection contenCon)
@@ -456,6 +450,8 @@ public sealed partial class EngineManagerDynamic : IEngineManager
             {
                 Directory.Delete(dir, recursive: true);
             }
+
+            SanabiFileDownloader.DeleteOld(LauncherPaths.SanabiDownloadsPath, TimeSpan.Zero);
         }
         finally
         {

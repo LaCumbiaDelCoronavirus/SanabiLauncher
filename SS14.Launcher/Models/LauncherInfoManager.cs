@@ -117,9 +117,6 @@ public sealed class LauncherInfoManager(HttpClient httpClient)
         [property:JsonPropertyName("allowedVersions")]
         string[] AllowedVersions,
 
-        [property:JsonPropertyName("overrideAssets")]
-        Dictionary<string, string?> OverrideAssets,
-
         [property:JsonPropertyName("changelog")]
         ChangelogEntry[]? Changelog = null,
 

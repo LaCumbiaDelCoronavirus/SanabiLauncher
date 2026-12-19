@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using Serilog;
 using Splat;
 using SS14.Launcher.Api;
+using SS14.Launcher.Models.SanabiDownload;
 using SS14.Launcher.Utility;
 
 namespace SS14.Launcher.Models.ServerStatus;
@@ -108,6 +109,8 @@ public sealed class ServerStatusCache : IServerSource
                 // geg launchercacas what is this VVV
                 // await Task.Delay(Random.Shared.Next(150, 5000), cancel);
 
+                // Before the timeout starts, waiting for our turn isn't the server's fault.
+                using (await SanabiDownloadPriority.EnterBackgroundRequestAsync(cancel))
                 using (var linkedToken = CancellationTokenSource.CreateLinkedTokenSource(cancel))
                 {
                     linkedToken.CancelAfter(ConfigConstants.ServerStatusTimeout);

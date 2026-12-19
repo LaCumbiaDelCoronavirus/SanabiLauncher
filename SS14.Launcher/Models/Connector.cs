@@ -25,6 +25,7 @@ using SS14.Launcher.Models.Data;
 using SS14.Launcher.Models.EngineManager;
 using SS14.Launcher.Models.Logins;
 using SS14.Launcher.Models.SanabiCrash;
+using SS14.Launcher.Models.SanabiDownload;
 using SS14.Launcher.Models.SanabiProxy;
 using SS14.Launcher.Utility;
 
@@ -599,7 +600,14 @@ public partial class Connector : ReactiveObject
 
         try
         {
-            var info = await _http.GetFromJsonAsync<ServerInfo>(infoAddr, cancel) ?? throw new InvalidDataException();
+            // Not for long: if it really is offline, the user wants to know soon.
+            var session = new SanabiDownloadSession
+            {
+                MinimumAttempts = 3,
+                GiveUpAfter = TimeSpan.FromSeconds(5),
+                InitialResponseTimeout = TimeSpan.FromSeconds(10),
+            };
+            var info = await session.GetJsonAsync<ServerInfo>(_http, UrlFallbackSet.FromSingle(infoAddr), cancel);
             if (info.BuildInformation is { } buildInfo && (buildInfo.Acz || string.IsNullOrEmpty(buildInfo.DownloadUrl)))
             {
                 var acz = info.BuildInformation.Acz;

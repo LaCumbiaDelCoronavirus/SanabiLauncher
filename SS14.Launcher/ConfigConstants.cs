@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using SS14.Launcher.Utility;
 
 namespace SS14.Launcher;
@@ -67,11 +68,6 @@ public static class ConfigConstants
         "https://robust-builds.fallback.cdn.spacestation14.com/"
     ]);
 
-    private static readonly UrlFallbackSet LauncherDataBaseUrl = new([
-        "https://launcher-data.cdn.spacestation14.com/",
-        "https://launcher-data.fallback.cdn.spacestation14.com/"
-    ]);
-
     public static readonly UrlFallbackSet RobustBuildsManifest = RobustBuildsBaseUrl + "manifest.json";
     public static readonly UrlFallbackSet RobustModulesManifest = RobustBuildsBaseUrl + "modules.json";
 
@@ -81,7 +77,18 @@ public static class ConfigConstants
 
     // TOP 10 DEPENDENCIES
     public static readonly UrlFallbackSet UrlLauncherInfo = new(["https://pastebin.com/raw/u0JYgB0J"]);
-    public static readonly UrlFallbackSet UrlAssetsBase = LauncherDataBaseUrl + "assets/";
+
+    /// <summary>
+    ///     The manifests only name the main CDN, but the fallback one has the same files.
+    /// </summary>
+    public static string[] GetRobustBuildMirrors(string url)
+    {
+        var baseUrl = RobustBuildsBaseUrl.Urls.FirstOrDefault(url.StartsWith);
+        if (baseUrl == null)
+            return [url];
+
+        return [url, ..RobustBuildsBaseUrl.Urls.Where(other => other != baseUrl).Select(other => other + url[baseUrl.Length..])];
+    }
 
     public const string FallbackUsername = "CombatBot";
 

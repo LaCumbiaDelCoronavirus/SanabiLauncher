@@ -15,6 +15,7 @@ using Serilog;
 using SpaceWizards.Sodium;
 using SQLitePCL;
 using SS14.Launcher.Models.ContentManagement;
+using SS14.Launcher.Models.SanabiDownload;
 using SS14.Launcher.Utility;
 
 namespace SS14.Launcher.Models;
@@ -43,7 +44,11 @@ public sealed partial class Updater
 
         Status = UpdateStatus.FetchingClientManifest;
 
-        var fetchedManifest = await ManifestFetchContentManifest(buildInfo, cancel);
+        // Normally SanabiPrefetchContentAsync got all of this already, and there is nothing left to download below.
+        var fetchedManifest = _prefetchedManifest is { } prefetched
+                              && Convert.ToHexString(prefetched.ManifestHash) == buildInfo.ManifestHash
+            ? prefetched
+            : await ManifestFetchContentManifest(buildInfo, new SanabiDownloadAttempt(_session, 0, cancel));
         var toDownload = ManifestCalculateFilesToDownload(fetchedManifest, con, swSqlite);
 
         Progress = null;
@@ -87,16 +92,19 @@ public sealed partial class Updater
 
     private async Task<FetchedContentManifestData> ManifestFetchContentManifest(
         ServerBuildInformation buildInfo,
-        CancellationToken cancel)
+        SanabiDownloadAttempt attempt)
     {
+        var cancel = attempt.Cancel;
+
         Log.Debug("Downloading content manifest from {ContentManifestUrl}", buildInfo.ManifestUrl);
 
         var request = new HttpRequestMessage(HttpMethod.Get, buildInfo.ManifestUrl);
-        var manifestResp = await _http.SendZStdAsync(request, HttpCompletionOption.ResponseHeadersRead, cancel);
+        using var manifestResp = await attempt.SendAsync(
+            token => _http.SendZStdAsync(request, HttpCompletionOption.ResponseHeadersRead, token));
         manifestResp.EnsureSuccessStatusCode();
 
         var manifest = Blake2BHasherStream.CreateReader(
-            await manifestResp.Content.ReadAsStreamAsync(cancel),
+            await attempt.OpenBodyAsync(manifestResp),
             ReadOnlySpan<byte>.Empty,
             32);
 

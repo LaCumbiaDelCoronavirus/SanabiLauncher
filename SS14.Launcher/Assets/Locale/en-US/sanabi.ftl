@@ -142,6 +142,8 @@ tab-sanabi-ping-servers = Ping servers in dropdown
 tab-sanabi-ping-servers-desc = Should server ping be determined when opening their dropdown? Some ABSOLUTELY 'SESSED servers might use this to detect you. Note that not all servers will support being pinged via ICMP, so most of those which don't accept ICMP pings will usually give TimedOut as the error reason.
 tab-sanabi-randomise-ping-delay = Randomise ping-query delay
 tab-sanabi-randomise-ping-delay-desc = When you ping a server, multiple pings are done. There is a delay between those ping queries. When this is off, the delay is uniform (always the same). When this is on, the delay is randomised each time. SOMEONE asked me to code this. This will give a flat increase to how long it takes to ping a server, usually.
+tab-sanabi-prioritise-downloads = Prioritise downloads
+tab-sanabi-prioritise-downloads-desc = Download servers and engines as fast as possible: uses more connections at once and holds back the launcher's other traffic until it's done. Turn this off if downloads slow down everything else on your network too much.
 tab-sanabi-heading-visual = Visual
 tab-sanabi-acrylic-blur = Use acrylic blur effect for homepage
 tab-sanabi-acrylic-blur-desc = Forcefully disable transitioning images and use acrylic blur background on the homepage.
@@ -216,6 +218,7 @@ connecting-status-update-error-insecure-engine = This server needs an engine ver
 
 ## Strings for the banner shown while a connection / content download runs in the background
 
+connecting-status-reconnecting = Connection lost, retrying… Nothing downloaded so far is lost.
 connecting-background = Hide
 connecting-background-tooltip = Keep downloading in the background. The game starts on its own once it's done.
 connecting-banner-tooltip = Click to show the connection window.

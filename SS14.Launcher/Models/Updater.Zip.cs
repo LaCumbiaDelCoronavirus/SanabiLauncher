@@ -10,6 +10,7 @@ using Microsoft.Data.Sqlite;
 using Serilog;
 using SharpZstd.Interop;
 using SS14.Launcher.Models.ContentManagement;
+using SS14.Launcher.Models.SanabiDownload;
 using SS14.Launcher.Utility;
 
 namespace SS14.Launcher.Models;
@@ -30,10 +31,18 @@ public sealed partial class Updater
         long versionId,
         CancellationToken cancel)
     {
-        // Temp file to download zip into.
-        await using var tempFile = TempFile.CreateTempFile();
+        Status = UpdateStatus.DownloadingClientUpdate;
 
-        var zipHash = await ZipUpdateDownloadContent(tempFile, buildInfo, cancel);
+        // Kept until it's fully in the database, so that being interrupted during either step doesn't mean starting over.
+        var zipPath = await CreateFileDownloader().DownloadAsync(
+            [buildInfo.DownloadUrl!],
+            buildInfo.Hash,
+            DownloadProgressCallback,
+            cancel);
+
+        await using var tempFile = File.OpenRead(zipPath);
+
+        var zipHash = await ZipUpdateVerifyContent(tempFile, buildInfo, cancel);
 
         con.Execute("UPDATE ContentVersion SET ZipHash=@ZipHash WHERE Id=@Version",
             new { ZipHash = zipHash, Version = versionId });
@@ -48,32 +57,23 @@ public sealed partial class Updater
 
         ZipIngest(con, versionId, zip, false, cancel);
 
+        await tempFile.DisposeAsync();
+        SanabiFileDownloader.Discard(zipPath);
+
         return GenerateContentManifestHash(con, versionId);
     }
 
     /// <summary>
-    /// Download content zip to the specified file and verify hash.
+    /// Verify hash of a downloaded content zip.
     /// </summary>
     /// <returns>
     /// File hash in case the server didn't provide one.
     /// </returns>
-    private async Task<byte[]> ZipUpdateDownloadContent(
+    private async Task<byte[]> ZipUpdateVerifyContent(
         Stream file,
         ServerBuildInformation buildInformation,
         CancellationToken cancel)
     {
-        Status = UpdateStatus.DownloadingClientUpdate;
-
-        Log.Information("Downloading content update from {ContentDownloadUrl}", buildInformation.DownloadUrl);
-
-        await _http.DownloadToStream(
-            buildInformation.DownloadUrl!,
-            file,
-            DownloadProgressCallback,
-            cancel);
-
-        file.Position = 0;
-
         Progress = null;
 
         Status = UpdateStatus.Verifying;

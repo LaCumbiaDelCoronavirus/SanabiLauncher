@@ -26,7 +26,6 @@ public static class SanabiGlobal
   "allowedVersions": [
     "ERROR"
   ],
-  "overrideAssets": {},
   "changelog": [],
   "changelogMediaUrl": ""
 }

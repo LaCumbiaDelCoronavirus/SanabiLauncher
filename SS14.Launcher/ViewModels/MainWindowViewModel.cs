@@ -23,8 +23,8 @@ using SS14.Launcher.Api;
 using SS14.Launcher.Localization;
 using SS14.Launcher.Models;
 using SS14.Launcher.Models.Data;
+using SS14.Launcher.Models.SanabiDownload;
 using SS14.Launcher.Models.Logins;
-using SS14.Launcher.Models.OverrideAssets;
 using SS14.Launcher.Utility;
 using SS14.Launcher.ViewModels.Login;
 using SS14.Launcher.ViewModels.MainWindowTabs;
@@ -169,8 +169,7 @@ public sealed class MainWindowViewModel : ViewModelBase, IErrorOverlayOwner
     private static bool _didStartingInit = false;
 
     /// <summary>
-    ///     Initialises <see cref="LauncherInfoManager"/>
-    ///         and <see cref="OverrideAssetsManager"/>.
+    ///     Initialises <see cref="LauncherInfoManager"/>.
     ///         Also checks for launcher update.
     ///
     ///     This accesses external hub API and is therefore
@@ -183,10 +182,8 @@ public sealed class MainWindowViewModel : ViewModelBase, IErrorOverlayOwner
         BusyTask = _loc.GetString("main-window-busy-endpoint-init");
 
         var launcherInfo = Locator.Current.GetRequiredService<LauncherInfoManager>();
-        var overrideAssets = Locator.Current.GetRequiredService<OverrideAssetsManager>();
 
         launcherInfo.Initialize();
-        overrideAssets.Initialize();
 
         BusyTask = _loc.GetString("main-window-busy-checking-update");
         await SCRISK_CheckLauncherUpdate();
@@ -373,6 +370,8 @@ public sealed class MainWindowViewModel : ViewModelBase, IErrorOverlayOwner
 
         try
         {
+            await SanabiDownloadPriority.WaitUntilIdleAsync();
+
             var http = Locator.Current.GetRequiredService<HttpClient>();
             await using var stream = await http.GetStreamAsync(uri);
 

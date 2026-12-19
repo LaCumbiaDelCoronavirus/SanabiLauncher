@@ -201,6 +201,12 @@ public class SanabiTabViewModel : MainWindowTabViewModel
         }
     }
 
+    public bool PrioritiseDownloads
+    {
+        get => Cfg.GetCVar(SanabiCVars.PrioritiseDownloads);
+        set => SetAndCommitCvar(SanabiCVars.PrioritiseDownloads, value);
+    }
+
     public bool FancyBackground
     {
         get => Cfg.GetCVar(SanabiCVars.FancyBackground);

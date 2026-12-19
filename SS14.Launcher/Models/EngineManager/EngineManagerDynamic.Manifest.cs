@@ -66,12 +66,13 @@ public sealed partial class EngineManagerDynamic
 
     private async Task UpdateBuildManifest(CancellationToken cancel)
     {
-        // TODO: If-Modified-Since and If-None-Match request conditions.
-
         Log.Debug("Loading manifest from {manifestUrl}...", ConfigConstants.RobustBuildsManifest);
         _cachedRobustVersionInfo =
-            await ConfigConstants.RobustBuildsManifest.GetFromJsonAsync<Dictionary<string, VersionInfo>>(
-                _http, cancel);
+            await _session.GetJsonAsync<Dictionary<string, VersionInfo>>(
+                _http,
+                ConfigConstants.RobustBuildsManifest,
+                cancel,
+                cacheName: "builds");
 
         _robustCacheValidUntil = _manifestStopwatch.Elapsed + ConfigConstants.RobustManifestCacheTime;
     }

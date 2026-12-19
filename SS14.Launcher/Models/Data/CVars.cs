@@ -100,11 +100,6 @@ public static class CVars
     public static readonly CVarDef<int> InterruptibleDownloadKeepHours = CVarDef.Create("InterruptibleDownloadKeepHours", 7 * 24);
 
     /// <summary>
-    /// Whether to display override assets (trans rights).
-    /// </summary>
-    public static readonly CVarDef<bool> OverrideAssets = CVarDef.Create("OverrideAssets", true);
-
-    /// <summary>
     /// Stores the minimum player count value used by the "minimum player count" filter.
     /// </summary>
     /// <seealso cref="ServerFilter.PlayerCountMin"/>

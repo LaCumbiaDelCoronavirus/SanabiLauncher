@@ -4,7 +4,6 @@
   config,
   buildDotnetModule,
   dotnetCorePackages,
-  fetchFromGitHub,
   iconConvTools,
   copyDesktopItems,
   makeDesktopItem,
@@ -46,14 +45,9 @@ buildDotnetModule rec {
   # Workaround to prevent buildDotnetModule from overriding assembly versions.
   name = "${pname}-${version}";
 
-  # A bit redundant but I don't trust this package to be maintained by anyone else.
-  src = fetchFromGitHub {
-    owner = "space-wizards";
-    repo = "SS14.Launcher";
-    tag = "v${version}";
-    hash = "sha256-83eBAT+NuwwpC30Xc5bJEs++tTYlY3akMaizQgNHOsA=";
-    fetchSubmodules = true;
-  };
+  # Built from this checkout, so the package can never turn into the upstream launcher. Needs the Robust.LoaderApi
+  # submodule, which flake.nix asks for with inputs.self.submodules.
+  src = lib.cleanSource ../.;
 
   buildType = "Release";
   selfContainedBuild = false;
@@ -133,7 +127,7 @@ buildDotnetModule rec {
 
   meta = {
     description = "Launcher for Space Station 14, a multiplayer game about paranoia and disaster";
-    homepage = "https://spacestation14.io";
+    homepage = "https://github.com/LaCumbiaDelCoronavirus/SanabiLauncher";
     license = lib.licenses.mit;
     maintainers = [ ];
     platforms = [ "x86_64-linux" ];
