@@ -260,7 +260,7 @@ internal sealed class SanabiFileDownloader(HttpClient http, SanabiDownloadSessio
                         throw new RangesUnusableException();
 
                     await using var body = await attempt.OpenBodyAsync(received).ConfigureAwait(false);
-                    await CopySegmentAsync(body, file, current, attempt.Cancel).ConfigureAwait(false);
+                    await CopySegmentAsync(attempt, body, file, current).ConfigureAwait(false);
                 }, cancel, alternatives: urls.Count).ConfigureAwait(false);
             }
             finally
@@ -276,8 +276,9 @@ internal sealed class SanabiFileDownloader(HttpClient http, SanabiDownloadSessio
         }
     }
 
-    private async Task CopySegmentAsync(Stream body, SafeFileHandle file, Segment segment, CancellationToken cancel)
+    private static async Task CopySegmentAsync(SanabiDownloadAttempt attempt, Stream body, SafeFileHandle file, Segment segment)
     {
+        var cancel = attempt.Cancel;
         var buffer = ArrayPool<byte>.Shared.Rent(BufferSize);
         try
         {
@@ -292,7 +293,7 @@ internal sealed class SanabiFileDownloader(HttpClient http, SanabiDownloadSessio
 
                 // Only after writing, the journal must never claim bytes that aren't in the file.
                 segment.Position += read;
-                session.ReportProgress();
+                attempt.ReportProgress();
             }
 
             // Reading up to the end of the response lets the connection be reused.
@@ -335,7 +336,7 @@ internal sealed class SanabiFileDownloader(HttpClient http, SanabiDownloadSessio
                     if (position > furthest)
                     {
                         furthest = position;
-                        session.ReportProgress();
+                        attempt.ReportProgress();
                     }
 
                     if (total != null && Environment.TickCount64 - lastReport >= ReportInterval.TotalMilliseconds)

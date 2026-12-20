@@ -116,6 +116,7 @@ Everything big goes through `SS14.Launcher/Models/SanabiDownload/`, launcher pro
 directly: `HttpClient` has no timeout once the headers are in, so a dropped VPN hangs it forever.
 - **`SanabiDownloadSession`** — one per update. `RetryAsync` retries with backoff and gives up only after a while without
   progress; its `SanabiDownloadAttempt` has `SendAsync`/`OpenBodyAsync`, which time out when the network goes quiet.
+  Report progress through the attempt, not the session: only an operation's own progress may reset its failure count.
   Local disk errors must not surface as `IOException` in there, that counts as network trouble (`SanabiDiskException`).
 - **`SanabiFileDownloader`** — engines, modules and content zips: parallel HTTP ranges, with a journal next to the partial
   file in `LauncherPaths.SanabiDownloadsPath` so it resumes after a restart.
@@ -193,6 +194,9 @@ return Flags == other.Flags;        // this - an integer compare, no allocation
 `==`, `!=` and bitwise tests (`(flags & Flag) != 0`) never box.
 
 ## 4. Testing: prove a test can fail
+
+`SanabiTestDataDirectory` points `LauncherPaths` at a temporary directory for the whole test project, so tests can't touch
+the data of an installed launcher.
 
 A test you have never watched fail is not yet a test — it might pass no matter what the code does. Before you
 trust a new test, make it go red on purpose, then green again.

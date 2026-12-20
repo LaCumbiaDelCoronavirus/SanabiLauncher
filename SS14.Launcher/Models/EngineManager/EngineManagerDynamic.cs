@@ -451,7 +451,9 @@ public sealed partial class EngineManagerDynamic : IEngineManager
                 Directory.Delete(dir, recursive: true);
             }
 
-            SanabiFileDownloader.DeleteOld(LauncherPaths.SanabiDownloadsPath, TimeSpan.Zero);
+            // Updates run in the background, so one may be writing to these right now.
+            if (!_updateRunning)
+                SanabiFileDownloader.DeleteOld(LauncherPaths.SanabiDownloadsPath, TimeSpan.Zero);
         }
         finally
         {

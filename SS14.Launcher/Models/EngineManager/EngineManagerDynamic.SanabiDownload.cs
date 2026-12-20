@@ -1,4 +1,5 @@
 using System;
+using System.Reactive.Disposables;
 using System.Threading;
 using System.Threading.Tasks;
 using SS14.Launcher.Models.SanabiDownload;
@@ -9,14 +10,18 @@ public sealed partial class EngineManagerDynamic
 {
     private SanabiDownloadSession _session = new();
     private int _downloadConnections = 1;
+    private volatile bool _updateRunning;
 
     /// <summary>
-    ///     Makes downloads from here on part of <paramref name="session"/>.
+    ///     Makes downloads from here on part of <paramref name="session"/>. Until the result is disposed, files in the
+    ///         download directory are considered in use.
     /// </summary>
-    public void UseDownloadSession(SanabiDownloadSession session, int connections)
+    public IDisposable UseDownloadSession(SanabiDownloadSession session, int connections)
     {
         _session = session;
         _downloadConnections = connections;
+        _updateRunning = true;
+        return Disposable.Create(() => _updateRunning = false);
     }
 
     private async Task<string> DownloadBuildAsync(

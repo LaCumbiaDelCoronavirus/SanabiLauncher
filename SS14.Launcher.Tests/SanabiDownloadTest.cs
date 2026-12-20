@@ -269,6 +269,137 @@ public sealed class SanabiDownloadTest : IDisposable
     }
 
     [Test]
+    public async Task GivesUpOnCorruptDataWhileOthersProgress()
+    {
+        var attempts = 0;
+        await using var others = new BackgroundProgress(_session);
+
+        Assert.ThrowsAsync<InvalidDataException>(() => _session.RetryAsync("test", _ =>
+        {
+            attempts += 1;
+            throw new InvalidDataException("garbage");
+        }, _timeout.Token));
+
+        Assert.That(attempts, Is.EqualTo(3));
+    }
+
+    [Test]
+    public async Task ReturnsToMainServerWhileOthersProgress()
+    {
+        var failures = new List<int>();
+        await using var others = new BackgroundProgress(_session);
+
+        // The main server fails once, the alternative always.
+        await _session.RetryAsync("test", attempt =>
+        {
+            failures.Add(attempt.Failures);
+            return failures.Count == 1 || attempt.Failures % 2 == 1
+                ? throw new HttpRequestException("unavailable", null, HttpStatusCode.ServiceUnavailable)
+                : Task.CompletedTask;
+        }, _timeout.Token, alternatives: 2);
+
+        Assert.That(failures, Is.EqualTo(new[] { 0, 1, 2 }));
+    }
+
+    [Test]
+    public async Task StaysPatientWhileOthersProgress()
+    {
+        var start = Stopwatch.GetTimestamp();
+        await using var others = new BackgroundProgress(_session);
+
+        await _session.RetryAsync("test", _ => Stopwatch.GetElapsedTime(start) < _session.GiveUpAfter * 2
+            ? throw new IOException("connection lost")
+            : Task.CompletedTask, _timeout.Token);
+    }
+
+    [Test]
+    public async Task OwnProgressForgetsFailures()
+    {
+        var failures = new List<int>();
+
+        await _session.RetryAsync("test", attempt =>
+        {
+            failures.Add(attempt.Failures);
+            if (failures.Count == 6)
+                return Task.CompletedTask;
+
+            // Every second try gets a bit further.
+            if (failures.Count % 2 == 0)
+                attempt.ReportProgress();
+
+            throw new InvalidDataException("garbage");
+        }, _timeout.Token);
+
+        Assert.That(failures, Is.EqualTo(new[] { 0, 1, 1, 2, 1, 2 }));
+    }
+
+    [Test]
+    [NonParallelizable]
+    public async Task ClearingEnginesLeavesRunningDownloadAlone()
+    {
+        // ClearAllEngines deletes for real, make sure it can't be the user's files.
+        Assert.That(LauncherPaths.DirUserData, Is.EqualTo(SanabiTestDataDirectory.Path));
+        LauncherPaths.CreateDirs();
+
+        var dataManager = new DataManager();
+        dataManager.Load();
+        var engineManager = new EngineManagerDynamic(dataManager, _http);
+        var updater = new Updater(dataManager, engineManager, _http, _session);
+
+        using var server = new FakeDownloadServer { File = FakeDownloadServer.RandomBytes(FileSize) };
+        var downloaded = await updater.SanabiRunDownloadsAsync(async () =>
+        {
+            var cleared = false;
+            var path = await new SanabiFileDownloader(_http, _session, LauncherPaths.SanabiDownloadsPath, connections: 4)
+                .DownloadAsync([server.Url + "file"], FakeDownloadServer.Sha256(server.File), (_, _) =>
+                {
+                    if (cleared)
+                        return;
+
+                    cleared = true;
+                    engineManager.ClearAllEngines();
+                }, _timeout.Token);
+
+            Assert.That(cleared, "The download reported nothing, so this tested nothing");
+            return path;
+        });
+
+        Assert.That(await File.ReadAllBytesAsync(downloaded), Is.EqualTo(server.File));
+
+        engineManager.ClearAllEngines();
+        Assert.That(File.Exists(downloaded), Is.False, "Not cleared even though nothing was running");
+    }
+
+    /// <summary>
+    ///     Stands in for other connections of the same session that work fine.
+    /// </summary>
+    private sealed class BackgroundProgress : IAsyncDisposable
+    {
+        private readonly CancellationTokenSource _stop = new();
+        private readonly Task _task;
+
+        public BackgroundProgress(SanabiDownloadSession session)
+        {
+            session.ReportProgress();
+            _task = Task.Run(async () =>
+            {
+                while (!_stop.IsCancellationRequested)
+                {
+                    session.ReportProgress();
+                    await Task.Delay(1);
+                }
+            });
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await _stop.CancelAsync();
+            await _task;
+            _stop.Dispose();
+        }
+    }
+
+    [Test]
     public async Task DnsFailureFallsBackToLastKnownAddress()
     {
         const string host = "dns-test.invalid";

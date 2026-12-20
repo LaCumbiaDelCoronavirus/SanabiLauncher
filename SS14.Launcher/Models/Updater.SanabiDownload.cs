@@ -82,16 +82,14 @@ public sealed partial class Updater
     /// <summary>
     ///     Runs an update with everything that has to surround it: priority over other traffic, and status reporting.
     /// </summary>
-    private async Task<T> SanabiRunDownloadsAsync<T>(Func<Task<T>> update)
+    internal async Task<T> SanabiRunDownloadsAsync<T>(Func<Task<T>> update)
     {
         _session = new SanabiDownloadSession();
         _prefetchedManifest = null;
         _prefetchInterruptedId = null;
         _hideEngineProgress = false;
 
-        if (_engineManager is EngineManagerDynamic engineManager)
-            engineManager.UseDownloadSession(_session, MaximumConnections);
-
+        using var engineSession = (_engineManager as EngineManagerDynamic)?.UseDownloadSession(_session, MaximumConnections);
         using var priority = _cfg.GetCVar(SanabiCVars.PrioritiseDownloads) ? SanabiDownloadPriority.BeginDownload() : null;
         using var stopMonitor = new CancellationTokenSource();
         var monitor = MonitorSessionAsync(_session, stopMonitor.Token);
@@ -355,7 +353,7 @@ public sealed partial class Updater
                         attempt.Cancel);
 
                     await output.WriteAsync(blob, attempt.Cancel);
-                    _session.ReportProgress();
+                    attempt.ReportProgress();
 
                     // Somebody else is getting the rest. The server doesn't know, so this hangs up on it.
                     if (!queue.Advance(batch) && index != remaining[^1])

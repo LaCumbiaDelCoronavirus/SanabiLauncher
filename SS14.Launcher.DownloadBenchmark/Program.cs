@@ -175,7 +175,7 @@ static async Task<Stored> DownloadNewWayAsync(ServerBuildInformation buildInfo, 
     var config = CreateConfig();
     var session = new SanabiDownloadSession();
     var engineManager = new EngineManagerDynamic(config, http);
-    engineManager.UseDownloadSession(session, Updater.PrioritisedConnections);
+    using var engineSession = engineManager.UseDownloadSession(session, Updater.PrioritisedConnections);
     var updater = new Updater(config, engineManager, http, session);
 
     // Updater.SanabiDownloadAlongsideEngineAsync, minus the parts that need a UI.

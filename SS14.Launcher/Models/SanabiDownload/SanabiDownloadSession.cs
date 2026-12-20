@@ -6,6 +6,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -59,10 +60,10 @@ public sealed class SanabiDownloadSession
     }
 
     /// <summary>
-    ///     Call when data was received that won't have to be downloaded again. Resets the patience of
-    ///         <see cref="RetryAsync{T}"/>.
+    ///     Extends the patience of everything in this session. Call <see cref="SanabiDownloadAttempt.ReportProgress"/>
+    ///         instead.
     /// </summary>
-    public void ReportProgress() => Interlocked.Increment(ref _progress);
+    internal void ReportProgress() => Interlocked.Increment(ref _progress);
 
     /// <summary>
     ///     Average bytes per second over the last few seconds. Meant to be polled by a single caller.
@@ -113,8 +114,14 @@ public sealed class SanabiDownloadSession
         int alternatives = 1)
     {
         var failures = 0;
-        var firstFailure = 0L;
-        var lastProgress = Interlocked.Read(ref _progress);
+        var markedFailing = false;
+
+        // Our own progress means the server works for us, so failures start counting anew. Progress of others only means
+        // the network is up: worth being patient for, but it says nothing about what we're asking for.
+        var ownProgress = new StrongBox<long>();
+        var lastOwnProgress = 0L;
+        var lastSessionProgress = Interlocked.Read(ref _progress);
+        var stuckSince = 0L;
 
         try
         {
@@ -125,19 +132,28 @@ public sealed class SanabiDownloadSession
 
                 try
                 {
-                    return await action(new SanabiDownloadAttempt(this, failures, cancel)).ConfigureAwait(false);
+                    return await action(new SanabiDownloadAttempt(this, failures, cancel, ownProgress)).ConfigureAwait(false);
                 }
                 catch (Exception e) when (!cancel.IsCancellationRequested)
                 {
-                    var progress = Interlocked.Read(ref _progress);
-                    if (failures == 0)
+                    if (!markedFailing)
+                    {
+                        markedFailing = true;
                         Interlocked.Increment(ref _failing);
+                    }
 
-                    if (failures == 0 || progress != lastProgress)
+                    var sessionProgress = Interlocked.Read(ref _progress);
+                    if (failures == 0 || sessionProgress != lastSessionProgress)
+                    {
+                        stuckSince = Stopwatch.GetTimestamp();
+                        lastSessionProgress = sessionProgress;
+                    }
+
+                    var currentOwnProgress = Interlocked.Read(ref ownProgress.Value);
+                    if (currentOwnProgress != lastOwnProgress)
                     {
                         failures = 0;
-                        firstFailure = Stopwatch.GetTimestamp();
-                        lastProgress = progress;
+                        lastOwnProgress = currentOwnProgress;
                     }
 
                     failures += 1;
@@ -146,7 +162,7 @@ public sealed class SanabiDownloadSession
                     {
                         FailureKind.Permanent => failures >= alternatives,
                         FailureKind.Corrupt => failures >= Math.Max(MaxCorruptAttempts, alternatives),
-                        _ => failures >= MinimumAttempts && Stopwatch.GetElapsedTime(firstFailure) >= GiveUpAfter,
+                        _ => failures >= MinimumAttempts && Stopwatch.GetElapsedTime(stuckSince) >= GiveUpAfter,
                     };
 
                     if (giveUp)
@@ -172,7 +188,7 @@ public sealed class SanabiDownloadSession
         }
         finally
         {
-            if (failures > 0)
+            if (markedFailing)
                 Interlocked.Decrement(ref _failing);
         }
     }
@@ -271,12 +287,28 @@ public sealed class SanabiDownloadSession
 ///     One try of something run through <see cref="SanabiDownloadSession.RetryAsync{T}"/>. Timeouts start short, so a dead
 ///         connection is noticed quickly, and double with each failure in case the server or link is merely slow.
 /// </summary>
-public readonly record struct SanabiDownloadAttempt(SanabiDownloadSession Session, int Failures, CancellationToken Cancel)
+/// <param name="OwnProgress">Counts progress of the operation this is a try of, if it's being retried.</param>
+public readonly record struct SanabiDownloadAttempt(
+    SanabiDownloadSession Session,
+    int Failures,
+    CancellationToken Cancel,
+    StrongBox<long>? OwnProgress = null)
 {
     private static readonly TimeSpan MaximumTimeout = TimeSpan.FromSeconds(100);
 
     public TimeSpan ResponseTimeout => Scale(Session.InitialResponseTimeout);
     public TimeSpan StallTimeout => Scale(Session.InitialStallTimeout);
+
+    /// <summary>
+    ///     Call when data was received that won't have to be downloaded again. Failures before that are forgotten.
+    /// </summary>
+    public void ReportProgress()
+    {
+        if (OwnProgress != null)
+            Interlocked.Increment(ref OwnProgress.Value);
+
+        Session.ReportProgress();
+    }
 
     /// <summary>
     ///     Sends a request, throwing <see cref="TimeoutException"/> if no response starts in time.
