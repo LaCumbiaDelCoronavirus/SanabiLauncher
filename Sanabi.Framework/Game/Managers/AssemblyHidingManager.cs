@@ -73,6 +73,42 @@ public static class AssemblyHidingManager
     private const int MaxStackTraceCacheSize = 512;
 
     /// <summary>
+    ///     Incremented whenever a hidden assembly is added or removed, so identity caches can invalidate.
+    /// </summary>
+    private static long _hiddenVersion;
+
+    /// <summary>
+    ///     Cache of the filtered view of an engine-owned assembly list (keyed by the original list object),
+    ///         so repeated reads of the same list return the same filtered <see cref="List{Assembly}"/>.
+    /// </summary>
+    private sealed class FilteredAssemblyListEntry
+    {
+        public int Count;
+        public long Version;
+        public List<Assembly>? Filtered;
+    }
+
+    private static readonly ConditionalWeakTable<object, FilteredAssemblyListEntry> _filteredAssemblyLists = new();
+    private static readonly object _filteredAssemblyListLock = new();
+
+    /// <summary>
+    ///     Cache of hidden type full names (stack-trace format), rebuilt lazily after the hidden set changes.
+    /// </summary>
+    private static HashSet<string>? _hiddenTypeNames;
+    private static bool _hiddenTypeNamesBuilt;
+    private static readonly object _hiddenTypeNamesLock = new();
+    private static long _hiddenTypeNamesVersion = -1;
+
+    private static Type? _immutableArrayStaticType;
+    private static MethodInfo? _immutableArrayCreateRangeMethod;
+
+    /// <summary>
+    ///     Maximum number of stack frames inspected by the caller check. Hidden callers are always near the top
+    ///     of the patched call; bounding the walk keeps hooked getters constant-time regardless of stack depth.
+    /// </summary>
+    private const int MaxCallsiteFrames = 16;
+
+    /// <summary>
     ///     Fully qualified names of the Robust engine members that also enumerate assemblies/types,
     ///         patched the same way as the runtime detection vectors.
     /// </summary>
@@ -123,7 +159,7 @@ public static class AssemblyHidingManager
             throw new ArgumentException("Assembly identifier must not be empty.", nameof(identifier));
 
         _hiddenAssemblies[identifier] = exact;
-        ClearStackTraceCache();
+        InvalidateHiddenCaches();
     }
 
     /// <summary>
@@ -135,10 +171,21 @@ public static class AssemblyHidingManager
             return;
 
         _hiddenAssemblies.TryRemove(identifier, out _);
-        ClearStackTraceCache();
+        InvalidateHiddenCaches();
     }
 
-    private static void ClearStackTraceCache() => _stackTraceCache.Clear();
+    private static void InvalidateHiddenCaches()
+    {
+        Interlocked.Increment(ref _hiddenVersion);
+        _stackTraceCache.Clear();
+        lock (_hiddenTypeNamesLock)
+        {
+            _hiddenTypeNames = null;
+            _hiddenTypeNamesBuilt = false;
+        }
+
+        // Filtered-list cache entries validate against _hiddenVersion and are replaced lazily.
+    }
 
     /// <summary>
     ///     Hides an assembly.
@@ -198,6 +245,9 @@ public static class AssemblyHidingManager
 
             // Closes the Type.Assembly (GetType().Assembly) leak.
             PatchTypeAssemblyGetter();
+
+            // Closes direct static Type.GetType(string[, ...]) lookups for hidden types.
+            PatchTypeGetType();
 
             // Closes the engine's own enumerators: ReflectionManager and the mod loader each list
             // every assembly/type independently of the runtime vectors above.
@@ -265,6 +315,64 @@ public static class AssemblyHidingManager
             PatchHelpers.TryPatchMethod(target, postfix, HarmonyPatchType.Postfix);
     }
 
+    private static void PatchTypeGetType()
+    {
+        var oneArg = typeof(Type).GetMethod(nameof(Type.GetType), [typeof(string)]);
+        var twoArg = typeof(Type).GetMethod(nameof(Type.GetType), [typeof(string), typeof(bool)]);
+        var threeArg = typeof(Type).GetMethod(nameof(Type.GetType), [typeof(string), typeof(bool), typeof(bool)]);
+
+        PatchHelpers.TryPatchMethod(oneArg, PatchHelpers.GetMethod(TypeGetTypeOneArgPostfix), HarmonyPatchType.Postfix);
+        PatchHelpers.TryPatchMethod(twoArg, PatchHelpers.GetMethod(TypeGetTypeTwoArgPostfix), HarmonyPatchType.Postfix);
+        PatchHelpers.TryPatchMethod(threeArg, PatchHelpers.GetMethod(TypeGetTypeThreeArgPostfix), HarmonyPatchType.Postfix);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    [StackTraceHidden]
+    private static void TypeGetTypeOneArgPostfix(ref Type? __result, string typeName)
+        => HideDirectLookupResult(ref __result, throwOnError: false);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    [StackTraceHidden]
+    private static void TypeGetTypeTwoArgPostfix(ref Type? __result, string typeName, bool throwOnError)
+        => HideDirectLookupResult(ref __result, throwOnError);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    [StackTraceHidden]
+    private static void TypeGetTypeThreeArgPostfix(ref Type? __result, string typeName, bool throwOnError, bool ignoreCase)
+        => HideDirectLookupResult(ref __result, throwOnError);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    [StackTraceHidden]
+    private static void HideDirectLookupResult(ref Type? __result, bool throwOnError)
+    {
+        if (__result is null || !ShouldHideType(__result))
+            return;
+
+        // Frames: IsCallsiteThroughHiddenAssembly, HideDirectLookupResult, TypeGetType*Postfix, caller.
+        if (IsCallsiteThroughHiddenAssembly(3))
+            return;
+
+        if (throwOnError)
+        {
+            // Let the runtime itself throw, so the exception's Source/TargetSite are trusted runtime provenance.
+            ThrowTypeLoadExceptionFromRuntime();
+            return;
+        }
+
+        __result = null;
+    }
+
+    /// <summary>
+    ///     Asks the runtime for a type that cannot exist, letting CoreLib throw its own
+    ///         <see cref="TypeLoadException"/> (H1: provenance stays with the trusted runtime, not Sanabi).
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    [StackTraceHidden]
+    private static void ThrowTypeLoadExceptionFromRuntime()
+    {
+        typeof(object).Assembly.GetType("Sanabi.Framework.__DeliberatelyMissingType__", throwOnError: true, ignoreCase: false);
+    }
+
     /// <summary>
     ///     Postfix on Type.Assembly. Returns a plausible surrogate assembly for hidden types instead of their real one.
     /// </summary>
@@ -272,14 +380,14 @@ public static class AssemblyHidingManager
     [StackTraceHidden]
     private static void LieTypeAssembly(ref Assembly __result, Type __instance)
     {
-        // Every path below walks the stack (IsCallsiteThroughHiddenAssembly / IsInternalReflectionCaller),
-        // and each frame read does declaringType.Assembly, which re-enters this very getter. Set the
-        // reentrancy guard FIRST and keep it set across those walks, so the nested reads return the real
-        // assembly and terminate instead of recursing forever. Those nested walks still detect hidden callers
-        // via the Harmony trampoline's dynamic-method assembly (hidden by name), so detection stays correct.
-        if (_inLyingTypeAssembly)
+        // Fast path: almost every read is of a non-hidden type. Checking the real result assembly is cheap and
+        // avoids any stack walk (D1: trusted/content types must not pay hook overhead that scales with depth).
+        if (_inLyingTypeAssembly || __result is null || !ShouldHideAssembly(GetAssemblyName(__result)))
             return;
 
+        // Hidden types are rare. Set the reentrancy guard before any stack walk: reading frame
+        // declaringType.Assembly re-enters this getter, and the guard makes those nested reads return the real
+        // assembly so the walk terminates.
         _inLyingTypeAssembly = true;
         try
         {
@@ -287,11 +395,7 @@ public static class AssemblyHidingManager
                 return;
 
             // The runtime and reflection internals legitimately read this; don't lie to them or we break loading.
-            if (IsInternalReflectionCaller())
-                return;
-
-            if (!ShouldHideAssembly(GetAssemblyName(__result)) &&
-                !ShouldHideType(__instance))
+            if (!_forceEngineView && IsInternalReflectionCaller())
                 return;
 
             __result = GetSurrogateAssembly();
@@ -322,12 +426,14 @@ public static class AssemblyHidingManager
         if (_forceEngineView)
             return false;
 
-        var frames = new StackTrace(2, false).GetFrames();
-
-        foreach (var frame in frames.Take(10))
+        for (var index = 2; index < 12; index++)
         {
-            if (frame.GetMethod() is not { } method ||
-                method.DeclaringType is not { } declaringType)
+            var frame = new StackFrame(index, false);
+            var method = frame.GetMethod();
+            if (method is null)
+                break;
+
+            if (method.DeclaringType is not { } declaringType)
                 continue;
 
             var assemblyName = GetAssemblyName(declaringType.Assembly);
@@ -362,15 +468,50 @@ public static class AssemblyHidingManager
                 reflectionManager.GetMethod("FindAllTypes", BindingFlags.Public | BindingFlags.Instance, null, Type.EmptyTypes, null),
                 "ReflectionManager.FindAllTypes",
                 patchMethod);
+
+            // Iterator-returning APIs must be materialised: their result is a lazy iterator, so inspecting it
+            // consumes it. Keeping these consistent with FindAllTypes closes the B1 cross-view disagreement.
+            PatchEngineMember(
+                reflectionManager.GetMethod("GetAllChildren", BindingFlags.Public | BindingFlags.Instance, null, [typeof(Type), typeof(bool)], null),
+                "ReflectionManager.GetAllChildren",
+                PatchHelpers.GetMethod(MaterializingTypeEnumerablePostfix));
+
+            PatchEngineMember(
+                reflectionManager.GetMethod("FindTypesWithAttribute", BindingFlags.Public | BindingFlags.Instance, null, [typeof(Type)], null),
+                "ReflectionManager.FindTypesWithAttribute",
+                patchMethod);
         }
         else
         {
             SanabiLogger.LogWarn($"{ReflectionManagerTypeName} not found; skipping its detection vectors.");
         }
 
-        // NOTE: BaseModLoader.LoadedModules is intentionally NOT hooked. AssemblyLoadingManager loads mods
-        // detached from the engine ModLoader (it never calls InitMod), so our mods are never added to the
-        // engine's Mods list and so never appear in LoadedModules — it is inherently clean, with nothing to scrub.
+        // NOTE: BaseModLoader.LoadedModules is not scrubbed here: external mods are no longer hidden and
+        // AssemblyLoadingManager patches that getter to include them as first-class loaded modules (B2/B3).
+    }
+
+    /// <summary>
+    ///     Postfix for iterator-returning type enumerators (GetAllChildren). Always materialises the cascade into a
+    ///         filtered list for external callers, because consuming the iterator to inspect it would leave it empty.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    [StackTraceHidden]
+    private static void MaterializingTypeEnumerablePostfix(ref object __result)
+    {
+        if (__result is not IEnumerable<Type> original)
+            return;
+
+        if (IsCallsiteThroughHiddenAssembly(2))
+            return;
+
+        var filtered = new List<Type>();
+        foreach (var type in original)
+        {
+            if (!ShouldHideType(type))
+                filtered.Add(type);
+        }
+
+        __result = filtered;
     }
 
     private static void PatchEngineMember(MethodInfo? target, string description, MethodInfo patchMethod)
@@ -391,10 +532,10 @@ public static class AssemblyHidingManager
     [StackTraceHidden]
     private static void LieLocation(ref string __result, Assembly __instance)
     {
-        if (IsCallsiteThroughHiddenAssembly(2)) // ignore callsites of IsCallsiteThroughHiddenAssembly and this
+        if (!ShouldHideAssembly(GetAssemblyName(__instance)))
             return;
 
-        if (!ShouldHideAssembly(GetAssemblyName(__instance)))
+        if (IsCallsiteThroughHiddenAssembly(2)) // ignore callsites of IsCallsiteThroughHiddenAssembly and this
             return;
 
         // CoreLib's location is guaranteed to exist and looks like any other runtime assembly.
@@ -408,6 +549,9 @@ public static class AssemblyHidingManager
     [StackTraceHidden]
     private static void LieStackTrace(ref string __result)
     {
+        if (string.IsNullOrEmpty(__result) || !StackTraceContainsHiddenFrame(__result))
+            return;
+
         if (IsCallsiteThroughHiddenAssembly(2)) // ignore callsites of IsCallsiteThroughHiddenAssembly and this
             return;
 
@@ -421,6 +565,9 @@ public static class AssemblyHidingManager
     [StackTraceHidden]
     private static void LieExceptionStackTrace(ref string __result)
     {
+        if (string.IsNullOrEmpty(__result) || !StackTraceContainsHiddenFrame(__result))
+            return;
+
         if (IsCallsiteThroughHiddenAssembly(2)) // ignore callsites of IsCallsiteThroughHiddenAssembly and this
             return;
 
@@ -468,6 +615,102 @@ public static class AssemblyHidingManager
         return result;
     }
 
+    [StackTraceHidden]
+    private static bool StackTraceContainsHiddenFrame(string trace)
+    {
+        foreach (var line in trace.Split('\n'))
+        {
+            if (StackLineMentionsHidden(line))
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    ///     Extracts the declaring type name from a stack frame line in the same way the engine's stack printer
+    ///         formats it (nested types use '.', constructors and generic method arguments come off).
+    /// </summary>
+    [StackTraceHidden]
+    private static string? ExtractStackDeclaringTypeName(string trimmedLine)
+    {
+        if (!trimmedLine.StartsWith("at ", StringComparison.Ordinal))
+            return null;
+
+        var frame = trimmedLine[3..];
+        var openingBracket = frame.IndexOf('(');
+        var qualifiedMethod = openingBracket >= 0 ? frame[..openingBracket] : frame;
+
+        var genericArguments = qualifiedMethod.IndexOf('[');
+        if (genericArguments >= 0)
+            qualifiedMethod = qualifiedMethod[..genericArguments];
+
+        var lastDot = qualifiedMethod.LastIndexOf('.');
+        if (lastDot <= 0)
+            return null;
+
+        return qualifiedMethod[..lastDot].TrimEnd('.').Replace('+', '.');
+    }
+
+    [StackTraceHidden]
+    private static HashSet<string> BuildHiddenTypeNames()
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+
+        // Hidden code (Sanabi) is the caller here, so GetTypes() returns unfiltered real type lists.
+        foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+        {
+            try
+            {
+                if (!ShouldHideAssembly(GetAssemblyName(assembly)))
+                    continue;
+
+                foreach (var type in assembly.GetTypes())
+                {
+                    if (type.FullName is { } fullName)
+                        names.Add(fullName.Replace('+', '.'));
+                }
+            }
+            catch
+            {
+                // Dynamic/unreadable assembly: its frames get filtered by the fallback name check below.
+            }
+        }
+
+        return names;
+    }
+
+    [StackTraceHidden]
+    private static bool IsHiddenTypeName(string typeName)
+    {
+        var version = Volatile.Read(ref _hiddenVersion);
+        if (!_hiddenTypeNamesBuilt || _hiddenTypeNamesVersion != version)
+        {
+            lock (_hiddenTypeNamesLock)
+            {
+                if (!_hiddenTypeNamesBuilt || _hiddenTypeNamesVersion != version)
+                {
+                    _hiddenTypeNames = BuildHiddenTypeNames();
+                    _hiddenTypeNamesBuilt = true;
+                    _hiddenTypeNamesVersion = version;
+                }
+            }
+        }
+
+        var built = _hiddenTypeNames;
+        if (built is not null && built.Contains(typeName))
+            return true;
+
+        foreach (var dynamicHiddenName in _dynamicHiddenNames)
+        {
+            if (string.Equals(typeName, dynamicHiddenName, StringComparison.OrdinalIgnoreCase) ||
+                typeName.StartsWith(dynamicHiddenName + ".", StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+
+        return false;
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     [StackTraceHidden]
     private static void GetTypeCaseSensitiveThrowOnErrorPatch(ref Type? __result, ref string name, ref bool throwOnError, ref bool ignoreCase)
@@ -477,9 +720,12 @@ public static class AssemblyHidingManager
             IsCallsiteThroughHiddenAssembly(2)) // ignore callsites of IsCallsiteThroughHiddenAssembly and this
             return;
 
-        // Mimic the real failure for a type that does not exist.
+        // Mimic the real failure for a type that does not exist, thrown by the runtime for trusted provenance.
         if (throwOnError)
-            throw new TypeLoadException($"Type {name} could not be found");
+        {
+            ThrowTypeLoadExceptionFromRuntime();
+            return;
+        }
 
         __result = null;
     }
@@ -514,23 +760,31 @@ public static class AssemblyHidingManager
         return false;
     }
 
-    /// <returns>Whether the given line of a stack trace mentions any currently hidden assembly.</returns>
+    /// <returns>Whether the given line of a stack trace is a frame from a currently hidden type.</returns>
     [StackTraceHidden]
     private static bool StackLineMentionsHidden(string line)
     {
-        foreach (var hiddenAssemblyName in _hiddenAssemblies.Keys)
+        var trimmed = line.TrimStart();
+        if (!trimmed.StartsWith("at ", StringComparison.Ordinal))
         {
-            if (line.Contains(hiddenAssemblyName, StringComparison.Ordinal))
-                return true;
+            // Non-frame markers (e.g. "--- End of stack trace ... ---") are preserved.
+            return false;
         }
 
-        foreach (var dynamicHiddenName in _dynamicHiddenNames)
+        if (ExtractStackDeclaringTypeName(trimmed) is not { } typeName)
         {
-            if (line.Contains(dynamicHiddenName, StringComparison.OrdinalIgnoreCase))
-                return true;
+            // Frames without a declaring type (native or lambda_method) carry no hidden type name; only drop
+            // them if they explicitly print a dynamic hidden assembly name.
+            foreach (var dynamicHiddenName in _dynamicHiddenNames)
+            {
+                if (trimmed.Contains(dynamicHiddenName, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+
+            return false;
         }
 
-        return false;
+        return IsHiddenTypeName(typeName);
     }
 
     [StackTraceHidden]
@@ -538,11 +792,120 @@ public static class AssemblyHidingManager
 
     [StackTraceHidden]
     private static AssemblyName[] HideHiddenAssemblyNames(AssemblyName[] names)
-        => [.. names.Where(assemblyName => !ShouldHideAssembly(assemblyName.Name ?? ""))];
+    {
+        if (!names.Any(name => ShouldHideAssembly(name.Name ?? "")))
+            return names;
+
+        var filtered = names.Where(name => !ShouldHideAssembly(name.Name ?? "")).ToList();
+        return BuildTypedArray(names, filtered);
+    }
 
     [StackTraceHidden]
     private static Type[] HideHiddenTypes(Type[] unhiddenTypes)
-        => [.. unhiddenTypes.Where(type => !ShouldHideType(type))];
+    {
+        if (!unhiddenTypes.Any(ShouldHideType))
+            return unhiddenTypes;
+
+        var filtered = unhiddenTypes.Where(type => !ShouldHideType(type)).ToList();
+        return BuildTypedArray(unhiddenTypes, filtered);
+    }
+
+    /// <summary>
+    ///     Copies <paramref name="items"/> into a new array with the same concrete element type as
+    ///         <paramref name="template"/> (e.g. preserving RuntimeType[] vs plain Type[]).
+    /// </summary>
+    [StackTraceHidden]
+    private static TArray[] BuildTypedArray<TArray>(TArray[] template, List<TArray> items)
+    {
+        var elementType = template.GetType().GetElementType() ?? typeof(TArray);
+        var result = Array.CreateInstance(elementType, items.Count);
+        for (var index = 0; index < items.Count; index++)
+            result.SetValue(items[index], index);
+
+        return (TArray[])result;
+    }
+
+    [StackTraceHidden]
+    private static List<Assembly>? GetFilteredAssemblyList(List<Assembly> original, bool alreadyHasHidden)
+    {
+        var version = Volatile.Read(ref _hiddenVersion);
+        lock (_filteredAssemblyListLock)
+        {
+            if (_filteredAssemblyLists.TryGetValue(original, out var entry) &&
+                entry.Version == version &&
+                entry.Count == original.Count &&
+                entry.Filtered is { } cached)
+                return cached;
+
+            if (!alreadyHasHidden)
+                return null;
+
+            var filtered = new List<Assembly>(original.Count);
+            foreach (var assembly in original)
+            {
+                if (!ShouldHideAssembly(GetAssemblyName(assembly)))
+                    filtered.Add(assembly);
+            }
+
+            _filteredAssemblyLists.Remove(original);
+            _filteredAssemblyLists.Add(original, new FilteredAssemblyListEntry
+            {
+                Count = original.Count,
+                Version = version,
+                Filtered = filtered,
+            });
+            return filtered;
+        }
+    }
+
+    [StackTraceHidden]
+    private static bool IsImmutableArrayOfType(object value, out Type? elementType)
+    {
+        elementType = null;
+        var valueType = value.GetType();
+        if (!valueType.IsGenericType)
+            return false;
+
+        var genericDefinition = valueType.GetGenericTypeDefinition();
+        if (genericDefinition.FullName != "System.Collections.Immutable.ImmutableArray`1")
+            return false;
+
+        elementType = valueType.GetGenericArguments()[0];
+        return true;
+    }
+
+    [StackTraceHidden]
+    private static object? TryBuildImmutableArrayOfTypes(List<Type> filtered)
+    {
+        try
+        {
+            if (_immutableArrayStaticType is null)
+            {
+                var immutableAssembly = AppDomain.CurrentDomain.GetAssemblies()
+                    .FirstOrDefault(assembly => GetAssemblyName(assembly) == "System.Collections.Immutable");
+                if (immutableAssembly is null)
+                    return null;
+
+                _immutableArrayStaticType = immutableAssembly.GetType("System.Collections.Immutable.ImmutableArray");
+                _immutableArrayCreateRangeMethod = _immutableArrayStaticType?
+                    .GetMethods(BindingFlags.Public | BindingFlags.Static)
+                    .FirstOrDefault(method => method.Name == "CreateRange" &&
+                                              method.IsGenericMethodDefinition &&
+                                              method.GetGenericArguments().Length == 1 &&
+                                              method.GetParameters().Length == 1);
+            }
+
+            if (_immutableArrayCreateRangeMethod is null)
+                return null;
+
+            var closed = _immutableArrayCreateRangeMethod.MakeGenericMethod(typeof(Type));
+            return closed.Invoke(null, [filtered]);
+        }
+        catch
+        {
+            return null;
+        }
+    }
 
     [StackTraceHidden]
     private static bool ShouldHideType(Type type) => ShouldHideAssembly(GetAssemblyName(type.Assembly));
@@ -567,48 +930,156 @@ public static class AssemblyHidingManager
     [StackTraceHidden]
     private static void DetectionVectorPatcher(ref object __result)
     {
-        // If called from framework or whatever then let it actually use the function
-        if (IsCallsiteThroughHiddenAssembly(2)) // ignore callsites of IsCallsiteThroughHiddenAssembly and this
-            return;
-
         if (__result is null)
             return;
 
-        // Results are materialized with ToArray so that filtering runs once, now, instead of lazily
-        // against whatever the hidden list looks like when the caller finally enumerates.
+        // Inspect the result first. If it contains nothing hidden, return the ORIGINAL object untouched: same
+        // identity and concrete runtime type (A1/A2/A3), and no stack walk at all on the common path (D1).
         switch (__result)
         {
             case Assembly[] originalAssemblies:
-                __result = originalAssemblies.Where(assembly => !ShouldHideAssembly(GetAssemblyName(assembly))).ToArray();
-                break;
-            case IEnumerable<Assembly> assemblyEnumerable:
-                __result = assemblyEnumerable.Where(assembly => !ShouldHideAssembly(GetAssemblyName(assembly))).ToArray();
-                break;
-            case IEnumerable<AssemblyLoadContext> assemblyLoadContextEnumerable:
-                __result = assemblyLoadContextEnumerable.Where(context => context.Name != HiddenLoadContextName).ToArray();
-                break;
-            case Type[] types:
-                __result = HideHiddenTypes(types);
-                break;
-            case Type type:
-                if (ShouldHideType(type))
-                    __result = null!;
+            {
+                if (!originalAssemblies.Any(assembly => ShouldHideAssembly(GetAssemblyName(assembly))))
+                    return;
 
-                break;
+                if (IsCallsiteThroughHiddenAssembly(2))
+                    return;
+
+                var filtered = originalAssemblies.Where(assembly => !ShouldHideAssembly(GetAssemblyName(assembly))).ToList();
+                __result = BuildTypedArray(originalAssemblies, filtered);
+                return;
+            }
+            case IEnumerable<Assembly> assemblyEnumerable:
+            {
+                var hasHidden = false;
+                foreach (var assembly in assemblyEnumerable)
+                {
+                    if (ShouldHideAssembly(GetAssemblyName(assembly)))
+                    {
+                        hasHidden = true;
+                        break;
+                    }
+                }
+
+                if (!hasHidden)
+                    return;
+
+                if (IsCallsiteThroughHiddenAssembly(2))
+                    return;
+
+                // The engine's Assemblies property returns its own List<Assembly> field. Preserve both its
+                // concrete type and (for repeated reads) its identity with a cached filtered list.
+                if (assemblyEnumerable is List<Assembly> assemblyList)
+                {
+                    __result = GetFilteredAssemblyList(assemblyList, alreadyHasHidden: true)!;
+                    return;
+                }
+
+                var filtered = assemblyEnumerable.Where(assembly => !ShouldHideAssembly(GetAssemblyName(assembly))).ToList();
+                __result = filtered;
+                return;
+            }
+            case IEnumerable<AssemblyLoadContext> assemblyLoadContextEnumerable:
+            {
+                var hasHidden = false;
+                foreach (var context in assemblyLoadContextEnumerable)
+                {
+                    if (context.Name == HiddenLoadContextName)
+                    {
+                        hasHidden = true;
+                        break;
+                    }
+                }
+
+                if (!hasHidden)
+                    return;
+
+                if (IsCallsiteThroughHiddenAssembly(2))
+                    return;
+
+                __result = assemblyLoadContextEnumerable.Where(context => context.Name != HiddenLoadContextName).ToArray();
+                return;
+            }
+            case Type[] types:
+            {
+                if (!types.Any(ShouldHideType))
+                    return;
+
+                if (IsCallsiteThroughHiddenAssembly(2))
+                    return;
+
+                __result = HideHiddenTypes(types);
+                return;
+            }
+            case Type type:
+            {
+                if (!ShouldHideType(type))
+                    return;
+
+                if (IsCallsiteThroughHiddenAssembly(2))
+                    return;
+
+                __result = null!;
+                return;
+            }
             case IEnumerable<TypeInfo> assemblyTypeInfos:
+            {
+                if (!assemblyTypeInfos.Any(typeInfo => ShouldHideType(typeInfo)))
+                    return;
+
+                if (IsCallsiteThroughHiddenAssembly(2))
+                    return;
+
                 __result = assemblyTypeInfos.Where(typeInfo => !ShouldHideType(typeInfo)).ToArray();
-                break;
+                return;
+            }
             // Must stay below IEnumerable<TypeInfo>: covariance makes a TypeInfo sequence match this too.
             case IEnumerable<Type> typeEnumerable:
-                __result = typeEnumerable.Where(type => !ShouldHideType(type)).ToList();
-                break;
+            {
+                var hasHidden = false;
+                foreach (var type in typeEnumerable)
+                {
+                    if (ShouldHideType(type))
+                    {
+                        hasHidden = true;
+                        break;
+                    }
+                }
+
+                if (!hasHidden)
+                    return;
+
+                if (IsCallsiteThroughHiddenAssembly(2))
+                    return;
+
+                var filtered = typeEnumerable.Where(type => !ShouldHideType(type)).ToList();
+
+                // FindAllTypes returns a boxed ImmutableArray<Type>; preserve that concrete runtime type (A2).
+                if (IsImmutableArrayOfType(typeEnumerable, out _) &&
+                    TryBuildImmutableArrayOfTypes(filtered) is { } immutableResult)
+                {
+                    __result = immutableResult;
+                    return;
+                }
+
+                __result = filtered;
+                return;
+            }
             case AssemblyName[] assemblyNames:
+            {
+                if (!assemblyNames.Any(name => ShouldHideAssembly(name.Name ?? "")))
+                    return;
+
+                if (IsCallsiteThroughHiddenAssembly(2))
+                    return;
+
                 __result = HideHiddenAssemblyNames(assemblyNames);
-                break;
+                return;
+            }
             default:
                 // Throwing here would surface inside arbitrary game code. Leave the result alone instead.
                 SanabiLogger.LogWarn($"Unexpected detection vector result type {__result.GetType()}; returning it unfiltered.");
-                break;
+                return;
         }
     }
 
@@ -621,20 +1092,18 @@ public static class AssemblyHidingManager
         if (_forceEngineView)
             return false;
 
-        var stackTrace = new StackTrace();
-        var frames = stackTrace.GetFrames();
-        var index = 0;
-
         var onlyInEngine = false;
         var wasOutsideEngine = false;
 
-        foreach (var frame in frames)
+        // Bounded walk: every hooked call pays for this, so do not scan an arbitrarily deep stack (D1).
+        for (var index = ignoredFirst; index < ignoredFirst + MaxCallsiteFrames; index++)
         {
-            if (++index <= ignoredFirst)
-                continue;
+            var frame = new StackFrame(index, false);
+            var methodInfo = frame.GetMethod();
+            if (methodInfo is null)
+                break;
 
-            if (frame.GetMethod() is not { } methodInfo ||
-                methodInfo.DeclaringType is not { } declaringType)
+            if (methodInfo.DeclaringType is not { } declaringType)
                 continue;
 
             if (OverridenCallsites.Contains(methodInfo))
@@ -645,10 +1114,7 @@ public static class AssemblyHidingManager
 
             var assemblyName = GetAssemblyName(declaringType.Assembly);
             if (onlyInEngine && !IsEngineAssembly(assemblyName))
-            {
-                SanabiLogger.LogWarn($"CUR-LEFTUS: {assemblyName}");
                 wasOutsideEngine = true;
-            }
 
             if (ShouldHideAssembly(assemblyName))
                 return true;

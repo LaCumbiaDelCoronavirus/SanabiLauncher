@@ -46,6 +46,62 @@ public static partial class AssemblyLoadingManager
     private static PropertyInfo _gsDependenciesProperty = default!;
 
     /// <summary>
+    ///     Assemblies of external mods loaded detached from the engine Mods list. They are exposed through
+    ///         <c>BaseModLoader.LoadedModules</c> so content's cross-view consistency checks see them as ordinary
+    ///         loaded modules (B2/B3) instead of hidden, unlisted types.
+    /// </summary>
+    private static readonly List<Assembly> _loadedModAssemblies = [];
+
+    private static readonly object _loadedModAssembliesLock = new();
+    private static Assembly[]? _loadedModulesOverlayCache;
+
+    /// <summary>
+    ///     Adds a detached mod assembly to the list returned by the loaded-modules overlay.
+    /// </summary>
+    public static void RegisterLoadedModAssembly(Assembly assembly)
+    {
+        lock (_loadedModAssembliesLock)
+        {
+            if (!_loadedModAssemblies.Contains(assembly))
+                _loadedModAssemblies.Add(assembly);
+
+            _loadedModulesOverlayCache = null;
+        }
+    }
+
+    private static void LoadedModulesPostfix(ref IEnumerable<Assembly> __result)
+    {
+        lock (_loadedModAssembliesLock)
+        {
+            if (_loadedModAssemblies.Count == 0)
+                return;
+
+            if (_loadedModulesOverlayCache is null)
+            {
+                var combined = new List<Assembly>(__result);
+                foreach (var modAssembly in _loadedModAssemblies)
+                {
+                    if (!combined.Contains(modAssembly))
+                        combined.Add(modAssembly);
+                }
+
+                _loadedModulesOverlayCache = combined.ToArray();
+            }
+
+            __result = _loadedModulesOverlayCache;
+        }
+    }
+
+    private static void IsContentAssemblyPostfix(ref bool __result, Assembly typeAssembly)
+    {
+        if (__result)
+            return;
+
+        lock (_loadedModAssembliesLock)
+            __result = _loadedModAssemblies.Contains(typeAssembly);
+    }
+
+    /// <summary>
     ///     This is also used to identify SanabiLauncher IContentRoots.
     /// </summary>
     private static object _universalLoaderSawmill = default!;
@@ -111,6 +167,18 @@ public static partial class AssemblyLoadingManager
             ModLoaderPostfix,
             HarmonyPatchType.Postfix
         );
+
+        // Expose detached mod assemblies through the engine's LoadedModules property and IsContentAssembly, so
+        // they look like ordinary loaded modules from content's point of view (B2/B3) without mutating engine Mods.
+        PatchHelpers.PatchMethod(
+            baseModLoader.GetProperty("LoadedModules")?.GetGetMethod(),
+            PatchHelpers.GetMethod(LoadedModulesPostfix),
+            HarmonyPatchType.Postfix);
+        PatchHelpers.PatchMethod(
+            baseModLoader,
+            "IsContentAssembly",
+            IsContentAssemblyPostfix,
+            HarmonyPatchType.Postfix);
 
         // Drive our detached GameShared entry points through the engine's own run-level broadcasts, so they get
         // engine-identical PreInit/Init/PostInit/Update/Shutdown timing without ever being in the engine Mods list.

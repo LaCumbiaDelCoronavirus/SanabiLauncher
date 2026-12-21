@@ -17,7 +17,7 @@ public static class RceTripwirePatch
     /// <summary>
     ///     Commands still allowed for RCE.
     /// </summary>
-    public static readonly List<string> IgnoredCommands = ["observe", "joingame", "mapping", "toggleready", "suicide", "ghostroles", "deadmin", "readmin", "say", "whisper", "me", "ghost", "ooc", "looc", "adminremarks", "forcemap"];
+    public static readonly List<string> IgnoredCommands = ["observe", "joingame", "mapping", "toggleready", "suicide", "ghostroles", "deadmin", "readmin", "say", "whisper", "me", "ghost", "ooc", "looc", "adminremarks", "forcemap", "kssync"];
 
     [PatchEntry(PatchRunLevel.Engine)]
     [StackTraceHidden]
@@ -40,22 +40,29 @@ public static class RceTripwirePatch
         );
     }
 
+    /// <summary>
+    ///     Pure allow-list check used by the prefix and unit tests.
+    /// </summary>
+    public static bool IsCommandAllowed(string? command)
+    {
+        if (command is null)
+            return true;
+
+        foreach (var ignoredCommand in IgnoredCommands)
+        {
+            if (command.StartsWith(ignoredCommand, StringComparison.Ordinal))
+                return true;
+        }
+
+        return false;
+    }
+
     [StackTraceHidden]
     private static bool Prefix(dynamic? session, string command)
     {
         if (session == null)
             return true;
 
-        foreach (var ignoredCommand in IgnoredCommands)
-        {
-            if (command.StartsWith(ignoredCommand))
-            {
-                Console.WriteLine($"Allowed command \"{command}\" to execute.");
-                return true;
-            }
-        }
-
-        Console.WriteLine($"Blocked command \"{command}\" from executing.");
-        return false;
+        return IsCommandAllowed(command);
     }
 }

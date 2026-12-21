@@ -1,5 +1,6 @@
 #nullable enable
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
 using System.Reflection;
 using System.Text.Json;
@@ -217,22 +218,91 @@ public sealed class AssemblyHidingManagerTest
         });
     }
 
+    [Test]
+    public void DetectionVectorPatcher_NoHiddenItems_PreservesObjectIdentityAndType()
+    {
+        var assemblyList = new List<Assembly> { typeof(object).Assembly, typeof(JsonSerializer).Assembly };
+        var immutableTypes = ImmutableArray.Create(typeof(string), typeof(JsonSerializer));
+        var typesArray = typeof(JsonSerializer).Assembly.GetTypes();
+        var assemblyNames = new[] { new AssemblyName("A"), new AssemblyName("B") };
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(InvokeDetectionVectorPatcher(assemblyList), Is.SameAs(assemblyList));
+            Assert.That(InvokeDetectionVectorPatcher(immutableTypes), Is.EqualTo(immutableTypes));
+            Assert.That(InvokeDetectionVectorPatcher(immutableTypes)!.GetType(), Is.EqualTo(typeof(ImmutableArray<System.Type>)));
+            Assert.That(InvokeDetectionVectorPatcher(typesArray), Is.SameAs(typesArray));
+            Assert.That(InvokeDetectionVectorPatcher(assemblyNames), Is.SameAs(assemblyNames));
+        });
+    }
+
+    [Test]
+    public void DetectionVectorPatcher_FilteredAssemblyList_StaysListAndIsCached()
+    {
+        Hide("System.Text.Json", exact: true);
+        var input = new List<Assembly> { typeof(object).Assembly, typeof(JsonSerializer).Assembly };
+
+        var first = InvokeDetectionVectorPatcher(input);
+        var second = InvokeDetectionVectorPatcher(input);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(first, Is.InstanceOf<List<Assembly>>());
+            Assert.That(first, Is.SameAs(second));
+            Assert.That((List<Assembly>)first!, Does.Not.Contain(typeof(JsonSerializer).Assembly));
+            Assert.That((List<Assembly>)first!, Does.Contain(typeof(object).Assembly));
+        });
+    }
+
+    [Test]
+    public void DetectionVectorPatcher_FilteredTypesArray_PreservesRuntimeElementType()
+    {
+        HideSampleAssembly();
+        var input = typeof(JsonSerializer).Assembly.GetTypes();
+        Assert.That(input.GetType().FullName, Is.EqualTo("System.RuntimeType[]"), "precondition: runtime array type");
+
+        var result = InvokeDetectionVectorPatcher(input)!;
+        var resultTypes = (System.Type[])result;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.GetType().FullName, Is.EqualTo("System.RuntimeType[]"));
+            Assert.That(resultTypes, Does.Not.Contain(HiddenSampleType));
+        });
+    }
+
+    [Test]
+    public void DetectionVectorPatcher_FilteredImmutableArray_PreservesRuntimeType()
+    {
+        HideSampleAssembly();
+        var input = ImmutableArray.Create(HiddenSampleType, VisibleSampleType);
+
+        var result = InvokeDetectionVectorPatcher(input)!;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.GetType(), Is.EqualTo(typeof(ImmutableArray<System.Type>)));
+            Assert.That((ImmutableArray<System.Type>)result, Does.Contain(VisibleSampleType));
+            Assert.That((ImmutableArray<System.Type>)result, Does.Not.Contain(HiddenSampleType));
+        });
+    }
+
     #endregion
 
     #region Stack-trace sanitisation
 
     [Test]
-    public void FilterStackTrace_DropsLinesMentioningHiddenAssembly()
+    public void FilterStackTrace_DropsLinesFromHiddenAssemblyTypes()
     {
-        Hide("SanabiStackAsm", exact: false);
+        Hide("System.Text.Json", exact: true);
 
-        const string input = "   at Game.DoThing()\n   at SanabiStackAsm.Secret()\n   at Game.DoOther()";
+        const string input = "   at Game.DoThing()\n   at System.Text.Json.JsonSerializer.Serialize()\n   at Game.DoOther()";
 
         var result = InvokeFilterStackTrace(input);
 
         Assert.Multiple(() =>
         {
-            Assert.That(result, Does.Not.Contain("SanabiStackAsm"));
+            Assert.That(result, Does.Not.Contain("JsonSerializer"));
             Assert.That(result, Does.Contain("Game.DoThing"));
             Assert.That(result, Does.Contain("Game.DoOther"));
         });
@@ -249,6 +319,26 @@ public sealed class AssemblyHidingManagerTest
     }
 
     [Test]
+    public void FilterStackTrace_KeepsContentMethodNamesContainingBaitWords()
+    {
+        Hide("Sanabi", exact: false);
+
+        const string input =
+            "   at Content.Client._KS14.Integrity.Probes.KsIntegrityBaitFrameProbe.ColorHarmonyStep()\n" +
+            "   at Content.Client._KS14.Integrity.Probes.KsIntegrityBaitFrameProbe.SanabiCurveStep()\n" +
+            "   at Content.Client._KS14.Integrity.Probes.KsIntegrityBaitFrameProbe.MonoModeSwitchStep()";
+
+        var result = InvokeFilterStackTrace(input);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result, Does.Contain("ColorHarmonyStep"));
+            Assert.That(result, Does.Contain("SanabiCurveStep"));
+            Assert.That(result, Does.Contain("MonoModeSwitchStep"));
+        });
+    }
+
+    [Test]
     public void FilterStackTrace_NothingHidden_ReturnsUnchanged()
     {
         const string input = "   at Game.DoThing()\n   at Game.DoOther()";
@@ -259,15 +349,16 @@ public sealed class AssemblyHidingManagerTest
     }
 
     [Test]
-    public void StackLineMentionsHidden_MatchesHiddenAndDynamicNames()
+    public void StackLineMentionsHidden_MatchesHiddenTypeFramesOnly()
     {
-        Hide("SanabiLineAsm", exact: false);
+        Hide("System.Text.Json", exact: true);
 
         Assert.Multiple(() =>
         {
-            Assert.That(InvokeStackLineMentionsHidden("   at SanabiLineAsm.Foo()"), Is.True);
+            Assert.That(InvokeStackLineMentionsHidden("   at System.Text.Json.JsonSerializer.Foo()"), Is.True);
             Assert.That(InvokeStackLineMentionsHidden("   at " + HarmonyDynamicAssemblyName + ".Bar()"), Is.True);
             Assert.That(InvokeStackLineMentionsHidden("   at Robust.Client.Baz()"), Is.False);
+            Assert.That(InvokeStackLineMentionsHidden("   at Content.KsIntegrityBaitFrameProbe.ColorHarmonyStep()"), Is.False);
         });
     }
 

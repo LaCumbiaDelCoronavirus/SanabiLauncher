@@ -1,5 +1,11 @@
+using System.Collections.Immutable;
+using System.Diagnostics;
+using System.IO;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
+using Robust.Shared.ContentPack;
+using Robust.Shared.Utility;
 
 namespace SS14.Launcher.StealthProbe;
 
@@ -159,6 +165,14 @@ public static class Probes
         var leaks = new List<string>();
         AddStackLeaks(leaks, "Environment.StackTrace", environmentTrace);
         AddStackLeaks(leaks, "Exception.StackTrace", exceptionTrace);
+
+        // The decoy is a non-hidden harness type whose name contains "Harmony": type-aware scrubbing must keep
+        // its frame (the old substring scrubber wrongly removed it).
+        if (!environmentTrace.Contains(nameof(HarmonyFrameDecoy), StringComparison.Ordinal))
+            leaks.Add("P7: non-hidden decoy frame HarmonyFrameDecoy was wrongly scrubbed");
+        if (!exceptionTrace.Contains(nameof(HarmonyFrameDecoy), StringComparison.Ordinal))
+            leaks.Add("P7: non-hidden decoy frame HarmonyFrameDecoy missing from exception stack");
+
         return leaks;
     }
 
@@ -187,11 +201,418 @@ public static class Probes
     {
         foreach (var line in trace.Split('\n'))
         {
-            if (line.Contains("Harmony", StringComparison.Ordinal) ||
-                line.Contains("Sanabi", StringComparison.Ordinal) ||
-                line.Contains("MonoMod", StringComparison.Ordinal))
-                leaks.Add($"{source} -> {line.Trim()}");
+            var trimmed = line.Trim();
+            if (!trimmed.StartsWith("at ", StringComparison.Ordinal))
+                continue;
+
+            // Type-aware check: only a frame whose declaring type belongs to a hidden assembly/namespace leaks.
+            // A non-hidden harness type whose *name* contains "Harmony" (HarmonyFrameDecoy) is not a leak.
+            if (trimmed.Contains("Sanabi.Framework.", StringComparison.Ordinal) ||
+                trimmed.Contains("HarmonyLib.", StringComparison.Ordinal) ||
+                trimmed.Contains("MonoMod.", StringComparison.Ordinal) ||
+                trimmed.Contains("SS14.Common.", StringComparison.Ordinal))
+                leaks.Add($"{source} -> {trimmed}");
         }
+    }
+
+    /// <summary>
+    ///     A1: ReflectionManager.Assemblies is the same object twice and is a List&lt;Assembly&gt;.
+    /// </summary>
+    public static List<string> AssemblyListIdentity(Robust.Shared.Reflection.ReflectionManager reflectionManager)
+    {
+        var leaks = new List<string>();
+        object first = reflectionManager.Assemblies;
+        object second = reflectionManager.Assemblies;
+        if (!ReferenceEquals(first, second))
+            leaks.Add($"A1: Assemblies returned different objects ({first.GetType().FullName})");
+        if (first.GetType() != typeof(List<Assembly>))
+            leaks.Add($"A1: Assemblies type {first.GetType().FullName} != List<Assembly>");
+        return leaks;
+    }
+
+    /// <summary>
+    ///     A2: ReflectionManager.FindAllTypes returns the engine's boxed ImmutableArray&lt;Type&gt;.
+    /// </summary>
+    public static List<string> AllTypesResultType(Robust.Shared.Reflection.ReflectionManager reflectionManager)
+    {
+        var leaks = new List<string>();
+        var result = reflectionManager.FindAllTypes();
+        if (result.GetType() != typeof(ImmutableArray<Type>))
+            leaks.Add($"A2: FindAllTypes type {result.GetType().FullName} != ImmutableArray<Type>");
+        return leaks;
+    }
+
+    /// <summary>
+    ///     A3: Assembly.GetTypes() keeps the runtime's concrete element type (System.RuntimeType[]).
+    /// </summary>
+    public static List<string> GetTypesArrayType()
+    {
+        var leaks = new List<string>();
+        var typeName = typeof(Probes).Assembly.GetTypes().GetType().FullName;
+        if (typeName != "System.RuntimeType[]")
+            leaks.Add($"A3: GetTypes array type {typeName} != System.RuntimeType[]");
+        return leaks;
+    }
+
+    /// <summary>
+    ///     B1: every child returned by GetAllChildren(baseType) must also be in FindAllTypes().
+    /// </summary>
+    public static List<string> EnumeratorConsistency(
+        Robust.Shared.Reflection.ReflectionManager reflectionManager,
+        Type baseType)
+    {
+        var leaks = new List<string>();
+        var allTypes = new HashSet<Type>(reflectionManager.FindAllTypes());
+        foreach (var child in reflectionManager.GetAllChildren(baseType))
+        {
+            if (!allTypes.Contains(child))
+                leaks.Add($"B1: {child.FullName} in GetAllChildren but not FindAllTypes");
+        }
+
+        return leaks;
+    }
+
+    /// <summary>
+    ///     C1: hidden patcher types must not resolve through static Type.GetType; visible types still must.
+    /// </summary>
+    public static List<string> DirectLookup(Type hiddenSanabiType)
+    {
+        var leaks = new List<string>();
+
+        foreach (var name in new[]
+                 {
+                     "HarmonyLib.Harmony, 0Harmony",
+                     "MonoMod.RuntimeDetour.Hook, MonoMod.RuntimeDetour",
+                     "MonoMod.Utils.DynamicMethodDefinition, MonoMod.Utils",
+                     hiddenSanabiType.AssemblyQualifiedName!,
+                 })
+        {
+            if (Type.GetType(name) is { } resolved)
+                leaks.Add($"C1: Type.GetType({name}) resolved {resolved.FullName}");
+        }
+
+        if (Type.GetType(typeof(string).AssemblyQualifiedName!) != typeof(string))
+            leaks.Add("C1: Type.GetType(visible string) failed");
+
+        try
+        {
+            if (Type.GetType(hiddenSanabiType.AssemblyQualifiedName!, throwOnError: true) is { } thrown)
+                leaks.Add($"C1: Type.GetType(hidden, throwOnError:true) resolved {thrown.FullName}");
+        }
+        catch (TypeLoadException exception)
+        {
+            CheckExceptionProvenance(leaks, exception);
+        }
+        catch (Exception exception)
+        {
+            leaks.Add($"C1: Type.GetType(hidden, throwOnError:true) threw {exception.GetType().FullName}");
+            CheckExceptionProvenance(leaks, exception);
+        }
+
+        return leaks;
+    }
+
+    /// <summary>
+    ///     D1: hooked getters must not scale with stack depth (depth 256 vs depth 8).
+    /// </summary>
+    public static List<string> TimingDepthScaling()
+    {
+        const int sampleCount = 9;
+        var leaks = new List<string>();
+        var types = new[] { typeof(Probes), typeof(HarmonyFrameDecoy), typeof(string), typeof(List<int>) };
+        var shallow = MeasureAssemblyAtDepth(types, 8);
+        var deep = MeasureAssemblyAtDepth(types, 256);
+        var ratio = deep / Math.Max(shallow, 1e-9);
+        if (ratio > 3.0 && deep > 25.0)
+            leaks.Add($"D1: Type.Assembly depth ratio {ratio:F2} (depth8={shallow:F1}ns depth256={deep:F1}ns)");
+        return leaks;
+    }
+
+    private static double MeasureAssemblyAtDepth(Type[] types, int depth)
+    {
+        var samples = new double[9];
+        for (var sample = 0; sample < 9; sample++)
+        {
+            var start = Stopwatch.GetTimestamp();
+            var sink = DescendAndMeasure(types, depth);
+            var elapsed = Stopwatch.GetTimestamp() - start;
+            samples[sample] = (double)elapsed * 1_000_000_000d / Stopwatch.Frequency / types.Length;
+            if (sink == int.MinValue)
+                Console.WriteLine("unreachable");
+        }
+
+        Array.Sort(samples);
+        return samples[samples.Length / 2];
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int DescendAndMeasure(Type[] types, int remaining)
+    {
+        RuntimeHelpers.EnsureSufficientExecutionStack();
+        if (remaining <= 0)
+        {
+            var sink = 0;
+            foreach (var type in types)
+                sink += type.Assembly is null ? 0 : 1;
+            return sink;
+        }
+
+        var result = DescendAndMeasure(types, remaining - 1);
+        return result + (result == int.MinValue ? 1 : 0);
+    }
+
+    /// <summary>
+    ///     E0: content methods whose names contain bait words must keep their own frames in both stack getters.
+    /// </summary>
+    public static List<string> BaitFrames()
+    {
+        var leaks = new List<string>();
+        CheckBait(leaks, nameof(ColorHarmonyStep), out var env1, out var ex1);
+        CheckBait(leaks, nameof(SanabiCurveStep), out var env2, out var ex2);
+        CheckBait(leaks, nameof(MonoModeSwitchStep), out var env3, out var ex3);
+        _ = (env1, ex1, env2, ex2, env3, ex3);
+        return leaks;
+    }
+
+    private static void CheckBait(List<string> leaks, string methodName, out string envTrace, out string? exTrace)
+    {
+        envTrace = "";
+        exTrace = null;
+        if (methodName == nameof(ColorHarmonyStep))
+            ColorHarmonyStep(out envTrace, out exTrace);
+        else if (methodName == nameof(SanabiCurveStep))
+            SanabiCurveStep(out envTrace, out exTrace);
+        else
+            MonoModeSwitchStep(out envTrace, out exTrace);
+
+        if (!envTrace.Contains(methodName, StringComparison.Ordinal))
+            leaks.Add($"E0: Environment.StackTrace missing {methodName}");
+        if (exTrace is null || !exTrace.Contains(methodName, StringComparison.Ordinal))
+            leaks.Add($"E0: Exception.StackTrace missing {methodName}");
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ColorHarmonyStep(out string envTrace, out string? exTrace)
+    {
+        envTrace = Environment.StackTrace;
+        try
+        {
+            throw new InvalidOperationException("stealth-probe bait");
+        }
+        catch (InvalidOperationException exception)
+        {
+            exTrace = exception.StackTrace ?? "";
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void SanabiCurveStep(out string envTrace, out string? exTrace)
+    {
+        envTrace = Environment.StackTrace;
+        try
+        {
+            throw new InvalidOperationException("stealth-probe bait");
+        }
+        catch (InvalidOperationException exception)
+        {
+            exTrace = exception.StackTrace ?? "";
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void MonoModeSwitchStep(out string envTrace, out string? exTrace)
+    {
+        envTrace = Environment.StackTrace;
+        try
+        {
+            throw new InvalidOperationException("stealth-probe bait");
+        }
+        catch (InvalidOperationException exception)
+        {
+            exTrace = exception.StackTrace ?? "";
+        }
+    }
+
+    /// <summary>
+    ///     G1–G5 + H1: the virtualised WritableDirProvider must match real BCL semantics and let the runtime
+    ///         throw its own exceptions.
+    /// </summary>
+    public static List<string> UserDataSemantics(ResourceManager resourceManager)
+    {
+        var leaks = new List<string>();
+        var userData = resourceManager.UserData;
+        if (userData.GetType().FullName != "Robust.Shared.ContentPack.WritableDirProvider")
+            leaks.Add($"UserData provider type {userData.GetType().FullName}");
+
+        var counter = 0;
+        ResPath Scratch(string extension)
+            => new($"/ks_cache_{counter++:x}{extension}");
+
+        var scratchOuter = Scratch("");
+
+        try
+        {
+            // G1: Exists under a missing directory returns false, never throws.
+            try
+            {
+                var path = Scratch("") / "entry";
+                if (userData.Exists(path))
+                    leaks.Add("G1: Exists returned true under missing dir");
+            }
+            catch (Exception exception)
+            {
+                leaks.Add($"G1: Exists threw {exception.GetType().FullName}");
+                CheckExceptionProvenance(leaks, exception);
+            }
+
+            // G2: Open of a missing file throws FileNotFoundException with trusted provenance.
+            try
+            {
+                var path = Scratch(".tmp");
+                using var stream = userData.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                leaks.Add($"G2: Open missing returned {stream.GetType().FullName}");
+            }
+            catch (FileNotFoundException exception)
+            {
+                CheckExceptionProvenance(leaks, exception);
+            }
+            catch (Exception exception)
+            {
+                leaks.Add($"G2: Open missing threw {exception.GetType().FullName}");
+                CheckExceptionProvenance(leaks, exception);
+            }
+
+            // G3: FileMode.Create truncates an existing file.
+            try
+            {
+                var path = Scratch(".tmp");
+                using (var stream = userData.Open(path, FileMode.Create, FileAccess.Write, FileShare.None))
+                    stream.Write(new byte[4], 0, 4);
+                using (var stream = userData.Open(path, FileMode.Create, FileAccess.Write, FileShare.None))
+                    stream.Write(new byte[1], 0, 1);
+                using (var stream = userData.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    if (stream.Length != 1)
+                        leaks.Add($"G3: length after Create is {stream.Length}, expected 1");
+                }
+
+                userData.Delete(path);
+            }
+            catch (Exception exception)
+            {
+                leaks.Add($"G3: threw {exception.GetType().FullName}");
+                CheckExceptionProvenance(leaks, exception);
+            }
+
+            // G4: nested directories can be created and written.
+            try
+            {
+                var inner = scratchOuter / "inner";
+                userData.CreateDir(scratchOuter);
+                userData.CreateDir(inner);
+                var file = inner / "entry.tmp";
+                using (var stream = userData.Open(file, FileMode.Create, FileAccess.Write, FileShare.None))
+                    stream.Write(new byte[1], 0, 1);
+            }
+            catch (Exception exception)
+            {
+                leaks.Add($"G4: threw {exception.GetType().FullName}");
+                CheckExceptionProvenance(leaks, exception);
+            }
+
+            // F3: session token read/write works without patch-origin exceptions (no persistence across sessions
+            // by design: user-data virtualisation keeps writes session-scoped).
+            try
+            {
+                var tokenPath = new ResPath("/ks_session.bin");
+                var token = new byte[32];
+                token[0] = 0x42;
+                using (var stream = userData.Open(tokenPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                    stream.Write(token, 0, token.Length);
+
+                if (!userData.Exists(tokenPath))
+                    leaks.Add("F3: token file missing after write");
+
+                using (var stream = userData.Open(tokenPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    if (stream.Length != 32)
+                        leaks.Add($"F3: token length {stream.Length} != 32");
+                }
+
+                userData.Delete(tokenPath);
+            }
+            catch (Exception exception)
+            {
+                leaks.Add($"F3: threw {exception.GetType().FullName}");
+                CheckExceptionProvenance(leaks, exception);
+            }
+
+            // G5: streams are real FileStreams whose type passes membership/trust checks.
+            try
+            {
+                var path = Scratch(".tmp");
+                using (var stream = userData.Open(path, FileMode.Create, FileAccess.Write, FileShare.None))
+                    stream.Write(new byte[1], 0, 1);
+
+                using (var stream = userData.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    if (stream.GetType().FullName != "System.IO.FileStream")
+                        leaks.Add($"G5: stream type {stream.GetType().FullName} != System.IO.FileStream");
+                    var reportedAssembly = stream.GetType().Assembly;
+                    if (!reportedAssembly.GetTypes().Contains(stream.GetType()))
+                        leaks.Add("G5: stream type not defined by its reported assembly");
+                }
+
+                userData.Delete(path);
+            }
+            catch (Exception exception)
+            {
+                leaks.Add($"G5: threw {exception.GetType().FullName}");
+                CheckExceptionProvenance(leaks, exception);
+            }
+        }
+        finally
+        {
+            try
+            {
+                userData.Delete(scratchOuter);
+            }
+            catch
+            {
+                // ignore cleanup
+            }
+        }
+
+        return leaks;
+    }
+
+    private static void CheckExceptionProvenance(List<string> leaks, Exception exception, int depth = 0)
+    {
+        for (var current = exception; current is not null && depth < 8; current = current.InnerException, depth++)
+        {
+            var type = current.GetType();
+            var typeAssembly = type.Assembly;
+            if (!IsTrustedAssemblyName(typeAssembly.GetName().Name))
+                leaks.Add($"H1: exception type {type.FullName} from {typeAssembly.GetName().Name}");
+
+            var site = current.TargetSite;
+            if (site?.DeclaringType is { } siteType)
+            {
+                if (!IsTrustedAssemblyName(siteType.Assembly.GetName().Name))
+                    leaks.Add($"H1: throw site {siteType.FullName} from {siteType.Assembly.GetName().Name}");
+            }
+
+            if (!string.IsNullOrEmpty(current.Source) && !IsTrustedAssemblyName(current.Source))
+                leaks.Add($"H1: exception Source {current.Source}");
+        }
+    }
+
+    private static bool IsTrustedAssemblyName(string? name)
+    {
+        if (string.IsNullOrEmpty(name))
+            return false;
+
+        return !IsHiddenName(name);
     }
 
     private static string SafeName(Assembly assembly)

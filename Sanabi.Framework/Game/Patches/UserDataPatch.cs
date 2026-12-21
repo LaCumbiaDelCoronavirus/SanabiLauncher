@@ -1,29 +1,48 @@
+using HarmonyLib;
 using Sanabi.Framework.Game.Managers;
+using Sanabi.Framework.Misc;
 using Sanabi.Framework.Game.Utility;
 using Sanabi.Framework.Data;
 using Sanabi.Framework.Patching;
-using HarmonyLib;
-using System.Reflection;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.IO.Enumeration;
-using System.Runtime.InteropServices;
-using Sanabi.Framework.Misc;
+using System.Reflection;
+using System.Runtime.ExceptionServices;
 
 namespace Sanabi.Framework.Game.Patches;
 
+/// <summary>
+///     Virtualises the engine's user-data directory with a session-scoped shadow directory overlay.
+///
+///     Reads fall through to the real directory; every write goes to a temporary shadow directory and nothing
+///     written survives the session. Because files are real files in the shadow (or the original real file for
+///     read-only opens), <c>Open</c> returns a real <see cref="FileStream"/> and every failure is produced by the
+///     runtime itself (no exception is constructed by Sanabi — H1).
+/// </summary>
 public static class UserDataPatch
 {
+    private sealed class ProviderContext(OverlayState state, string providerRootFull)
+    {
+        public readonly OverlayState State = state;
+        public readonly string ProviderRootFull = providerRootFull;
+    }
+
     /// <summary>
-    ///     Dir providers which should use the proxy vfs instead of original code.
+    ///     Dir providers which should use the overlay file system instead of original code.
     /// </summary>
-    private static readonly Dictionary<object, ProxyVfs> StealthedDirProviders = [];
+    private static readonly ConcurrentDictionary<object, ProviderContext> StealthedDirProviders = new();
+
+    private static readonly List<string> ShadowRoots = [];
+    private static bool _cleanupRegistered;
 
     public static bool Enabled => SanabiConfig.ProcessConfig.RunUserDataPatch;
 
     // Resolved in Patch(), after the Enabled check
     private static Type WdpType = null!;
     private static MethodInfo WdpGetFullPath = null!;
+    private static MethodInfo WdpFindMethod = null!;
 
     private static PropertyInfo ResManUserData = null!;
 
@@ -37,6 +56,7 @@ public static class UserDataPatch
         if (!ReflectionManager.TryGetTypeByQualifiedName("Robust.Shared.ContentPack.WritableDirProvider", out var wdpType) ||
             !ReflectionManager.TryGetTypeByQualifiedName("Robust.Shared.ContentPack.ResourceManager", out var resMan) ||
             PatchHelpers.GetMethod(wdpType, "GetFullPath") is not { } wdpGetFullPath ||
+            PatchHelpers.GetMethod(wdpType, "Find") is not { } wdpFindMethod ||
             resMan.GetProperty("UserData") is not { } resManUserData)
         {
             SanabiLogger.LogWarn("UserDataPatch: couldn't resolve engine types/members, skipping patch!");
@@ -45,6 +65,7 @@ public static class UserDataPatch
 
         WdpType = wdpType;
         WdpGetFullPath = wdpGetFullPath;
+        WdpFindMethod = wdpFindMethod;
         ResManUserData = resManUserData;
 
         var resourceManagerInitialize = PatchHelpers.ResolveMethod(
@@ -58,68 +79,15 @@ public static class UserDataPatch
 
         // Wdp
 
-        PatchHelpers.PatchMethod(
-            WdpType,
-            "CreateDir",
-            WdpPrefixCreateDir,
-            HarmonyPatchType.Prefix
-        );
-
-        PatchHelpers.PatchMethod(
-            WdpType,
-            "Delete",
-            WdpPrefixDelete,
-            HarmonyPatchType.Prefix
-        );
-
-        PatchHelpers.PatchMethod(
-            WdpType,
-            "Exists",
-            WdpPrefixExists,
-            HarmonyPatchType.Prefix
-        );
-
-        PatchHelpers.PatchMethod(
-            WdpType,
-            "Find",
-            WdpPrefixFind,
-            HarmonyPatchType.Prefix
-        );
-
-        PatchHelpers.PatchMethod(
-            WdpType,
-            "DirectoryEntries",
-            WdpPrefixDirectoryEntries,
-            HarmonyPatchType.Prefix
-        );
-
-        PatchHelpers.PatchMethod(
-            WdpType,
-            "IsDir",
-            WdpPrefixIsDir,
-            HarmonyPatchType.Prefix
-        );
-
-        PatchHelpers.PatchMethod(
-            WdpType,
-            "Open",
-            WdpPrefixOpen,
-            HarmonyPatchType.Prefix
-        );
-
-        PatchHelpers.PatchMethod(
-            WdpType,
-            "OpenSubdirectory",
-            WdpPrefixOpenSubdirectory,
-            HarmonyPatchType.Prefix
-        );
-
-        PatchHelpers.PatchMethod(
-            WdpType,
-            "Rename",
-            WdpPrefixRename,
-            HarmonyPatchType.Prefix
-        );
+        PatchHelpers.PatchMethod(WdpType, "CreateDir", WdpPrefixCreateDir, HarmonyPatchType.Prefix);
+        PatchHelpers.PatchMethod(WdpType, "Delete", WdpPrefixDelete, HarmonyPatchType.Prefix);
+        PatchHelpers.PatchMethod(WdpType, "Exists", WdpPrefixExists, HarmonyPatchType.Prefix);
+        PatchHelpers.PatchMethod(WdpType, "Find", WdpPrefixFind, HarmonyPatchType.Prefix);
+        PatchHelpers.PatchMethod(WdpType, "DirectoryEntries", WdpPrefixDirectoryEntries, HarmonyPatchType.Prefix);
+        PatchHelpers.PatchMethod(WdpType, "IsDir", WdpPrefixIsDir, HarmonyPatchType.Prefix);
+        PatchHelpers.PatchMethod(WdpType, "Open", WdpPrefixOpen, HarmonyPatchType.Prefix);
+        PatchHelpers.PatchMethod(WdpType, "OpenSubdirectory", WdpPrefixOpenSubdirectory, HarmonyPatchType.Prefix);
+        PatchHelpers.PatchMethod(WdpType, "Rename", WdpPrefixRename, HarmonyPatchType.Prefix);
     }
 
     [StackTraceHidden]
@@ -129,51 +97,61 @@ public static class UserDataPatch
         if (userData == null)
             return;
 
-        // Don do nuffin
         var userDataDirectory = userData;
         if (!Directory.Exists(userDataDirectory))
             return;
 
         userData = null;
 
-        // WritableDirProvider(DirectoryInfo rootDir, bool hideRootDir)
+        // WritableDirProvider(DirectoryInfo rootDir, bool hideRootDir). Keep the real engine type: content's
+        // UserDataIsDiskBacked gate checks the provider's runtime type name.
         var wdp = Activator.CreateInstance(WdpType, [new DirectoryInfo(userDataDirectory), true])!;
-        var proxyVfs = new ProxyVfs(userDataDirectory);
-        proxyVfs.PopulateFromRoot();
-        StealthedDirProviders[wdp] = proxyVfs;
+
+        var normalizedRoot = NormalizeDir(userDataDirectory);
+        var state = new OverlayState(normalizedRoot);
+        var context = new ProviderContext(state, normalizedRoot);
+        StealthedDirProviders[wdp] = context;
 
         ResManUserData.SetValue(__instance, wdp);
     }
 
-    [StackTraceHidden]
-    private static string GetFullPath(dynamic wdp, object resPath)
-        => WdpGetFullPath.Invoke(wdp, (object[])[resPath]);
+    private static string NormalizeDir(string path)
+        => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
 
-    // public void Delete(ResPath path)
+    private static string GetFullPath(object wdp, object resPath)
+        => (string)WdpGetFullPath.Invoke(wdp, [resPath])!;
+
+    private static bool TryGetContext(object wdp, [NotNullWhen(true)] out ProviderContext? context)
+        => StealthedDirProviders.TryGetValue(wdp, out context);
+
+    private static string ToRelative(ProviderContext context, object wdp, object path)
+    {
+        var fullPath = GetFullPath(wdp, path);
+        var relative = Path.GetRelativePath(context.ProviderRootFull, fullPath);
+        return relative == "." ? "" : relative;
+    }
+
+    // public void CreateDir(ResPath path)
     [StackTraceHidden]
     private static bool WdpPrefixCreateDir(ref object __instance, ref object path)
     {
-        if (!StealthedDirProviders.TryGetValue(__instance, out var proxyVfs))
+        if (!TryGetContext(__instance, out var context))
             return true;
 
-        var diskPath = GetFullPath(__instance, path);
-        proxyVfs.SetDir(diskPath, new ProxyVfs.DirectoryNode([]));
+        var relative = ToRelative(context, __instance, path);
+        context.State.CreateDir(relative);
         return false;
     }
 
-    //
+    // public void Delete(ResPath path)
     [StackTraceHidden]
     private static bool WdpPrefixDelete(ref object __instance, ref object path)
     {
-        if (!StealthedDirProviders.TryGetValue(__instance, out var proxyVfs))
+        if (!TryGetContext(__instance, out var context))
             return true;
 
-        var diskPath = GetFullPath(__instance, path);
-
-        // Real WritableDirProvider.Delete() only acts if the path exists; it's a silent no-op otherwise.
-        if (proxyVfs.Exists(diskPath))
-            proxyVfs.DeleteAt(diskPath);
-
+        var relative = ToRelative(context, __instance, path);
+        context.State.Delete(relative);
         return false;
     }
 
@@ -181,11 +159,11 @@ public static class UserDataPatch
     [StackTraceHidden]
     private static bool WdpPrefixExists(ref object __instance, ref bool __result, ref object path)
     {
-        if (!StealthedDirProviders.TryGetValue(__instance, out var proxyVfs))
+        if (!TryGetContext(__instance, out var context))
             return true;
 
-        var diskPath = GetFullPath(__instance, path);
-        __result = proxyVfs.Exists(diskPath);
+        var relative = ToRelative(context, __instance, path);
+        __result = context.State.Exists(relative);
         return false;
     }
 
@@ -193,13 +171,13 @@ public static class UserDataPatch
     [StackTraceHidden]
     private static bool WdpPrefixFind(ref object __instance, ref object __result, ref string pattern, ref bool recursive)
     {
-        if (!StealthedDirProviders.TryGetValue(__instance, out var proxyVfs))
+        if (!TryGetContext(__instance, out var context))
             return true;
 
         if (pattern.Contains(".."))
-            throw new InvalidOperationException($"Pattern may not contain '..'. Pattern: {pattern}."); // [sic]
+            ThrowEngineInvalidPattern(context.State.RealRoot, pattern, recursive);
 
-        var (files, directories) = proxyVfs.Find(pattern, recursive);
+        var (files, directories) = context.State.Find(GetProviderRelative(context), pattern, recursive);
 
         var resultType = typeof(ValueTuple<,>).MakeGenericType(ResPathFactory.ResPathEnumerableType, ResPathFactory.ResPathEnumerableType);
         __result = Activator.CreateInstance(
@@ -210,21 +188,33 @@ public static class UserDataPatch
         return false;
     }
 
+    /// <summary>
+    ///     Produces the engine's own <see cref="InvalidOperationException"/> for an invalid pattern without
+    ///         letting real-disk enumeration run: call the original Find on an unstealthed dummy provider, unwrap
+    ///         its runtime exception, and rethrow it preserving the engine's provenance (H1).
+    /// </summary>
+    [StackTraceHidden]
+    private static void ThrowEngineInvalidPattern(string realRoot, string pattern, bool recursive)
+    {
+        var dummy = Activator.CreateInstance(WdpType, [new DirectoryInfo(realRoot), true])!;
+        try
+        {
+            WdpFindMethod.Invoke(dummy, [pattern, recursive]);
+        }
+        catch (TargetInvocationException exception) when (exception.InnerException is { } inner)
+        {
+            ExceptionDispatchInfo.Capture(inner).Throw();
+        }
+    }
+
     [StackTraceHidden]
     private static bool WdpPrefixDirectoryEntries(ref object __instance, ref IEnumerable<string> __result, ref object path)
     {
-        if (!StealthedDirProviders.TryGetValue(__instance, out var proxyVfs))
+        if (!TryGetContext(__instance, out var context))
             return true;
 
-        // TODO LCDC SC_VULN: original code does `yield break`, `yield return` - this method deviates in behaviour
-        var diskPath = GetFullPath(__instance, path);
-        if (!proxyVfs.Exists(diskPath))
-        {
-            __result = [];
-            return false;
-        }
-
-        __result = proxyVfs.EnumerateAllEntries(diskPath);
+        var relative = ToRelative(context, __instance, path);
+        __result = context.State.DirectoryEntries(relative);
         return false;
     }
 
@@ -232,11 +222,11 @@ public static class UserDataPatch
     [StackTraceHidden]
     private static bool WdpPrefixIsDir(ref object __instance, ref bool __result, ref object path)
     {
-        if (!StealthedDirProviders.TryGetValue(__instance, out var proxyVfs))
+        if (!TryGetContext(__instance, out var context))
             return true;
 
-        var diskPath = GetFullPath(__instance, path);
-        __result = proxyVfs.TryFindNodeAt(diskPath, out var node) && node is ProxyVfs.DirectoryNode;
+        var relative = ToRelative(context, __instance, path);
+        __result = context.State.IsDir(relative);
         return false;
     }
 
@@ -244,60 +234,11 @@ public static class UserDataPatch
     [StackTraceHidden]
     private static bool WdpPrefixOpen(ref object __instance, ref Stream __result, ref object path, ref FileMode fileMode, ref FileAccess access, ref FileShare share)
     {
-        if (!StealthedDirProviders.TryGetValue(__instance, out var proxyVfs))
+        if (!TryGetContext(__instance, out var context))
             return true;
 
-        var diskPath = GetFullPath(__instance, path);
-        if (!proxyVfs.TryFindNodeAtDisk(diskPath, out var node) ||
-            node is not ProxyVfs.FileNode fileNode)
-        {
-            // We are making a new file
-            var parentDirectory = proxyVfs.FindParentOf(diskPath);
-            var memoryFileNode = new ProxyVfs.MemoryFileNode(new MemoryStream());
-            parentDirectory.Entries[Path.GetFileName(diskPath)] = memoryFileNode;
-
-            var tempStream = new ProxyVfs.ProxyMemoryFileStream(memoryFileNode.Stream, true, access.HasFlag(FileAccess.Read));
-            __result = tempStream;
-
-            return false;
-        }
-
-        // We are editing an existing file, so throw
-        if (fileMode == FileMode.CreateNew)
-            throw new IOException($"The file '{diskPath}' already exists.");
-
-        switch (fileNode)
-        {
-            case ProxyVfs.DiskFileNode:
-                if (access.HasFlag(FileAccess.Write))
-                {
-                    // As there is a potential write operation here,
-                    // the disk node must now be collapsed into a memory node.
-
-                    SanabiLogger.LogInfo($"PROXYVFS: Collapsed this node into a memory node {diskPath}");
-
-                    using var fileStream = File.Open(diskPath, fileMode, access, share);
-                    var memoryStream = new MemoryStream();
-                    fileStream.CopyTo(memoryStream);
-
-                    ref var nodeRef = ref proxyVfs.GetNodeRefOrAddDefault(diskPath);
-                    nodeRef = new ProxyVfs.MemoryFileNode(memoryStream);
-
-                    var tempStream = new ProxyVfs.ProxyMemoryFileStream(((ProxyVfs.MemoryFileNode)nodeRef).Stream, true, access.HasFlag(FileAccess.Read));
-                    __result = tempStream;
-                }
-                else
-                    __result = File.Open(diskPath, fileMode, access, share);
-
-                break;
-            case ProxyVfs.MemoryFileNode memoryFileNode:
-                var tempMemStream = new ProxyVfs.ProxyMemoryFileStream(memoryFileNode.Stream, access.HasFlag(FileAccess.Write), access.HasFlag(FileAccess.Read));
-                __result = tempMemStream;
-                break;
-            default:
-                break;
-        }
-
+        var relative = ToRelative(context, __instance, path);
+        __result = context.State.Open(relative, fileMode, access, share);
         return false;
     }
 
@@ -305,26 +246,21 @@ public static class UserDataPatch
     [StackTraceHidden]
     private static bool WdpPrefixOpenSubdirectory(ref object __instance, ref object __result, ref object path)
     {
-        if (!StealthedDirProviders.TryGetValue(__instance, out var proxyVfs))
+        if (!TryGetContext(__instance, out var context))
             return true;
 
-        var diskPath = GetFullPath(__instance, path);
-        if (!proxyVfs.TryFindNodeAt(diskPath, out var node) ||
-            node is not ProxyVfs.DirectoryNode directoryNode)
-            throw new IOException();
-
-        // Ah shit, here we go again.
-
-        // This should just point to a subset of the same filesystem, instead of naively making a new VFS and populating it with totally new nodes
-        var enumeratedNodes = new List<ProxyVfs.INode>();
-        ProxyVfs.AddAllEnumeratedNodes(directoryNode, enumeratedNodes);
-        var innerProxyVfs = new ProxyVfs(diskPath)
+        var relative = ToRelative(context, __instance, path);
+        if (!context.State.IsDir(relative))
         {
-            RootNode = directoryNode
-        };
+            // Produce a FileNotFoundException from the runtime rather than constructing one in patch code (H1).
+            context.State.ThrowBclFileNotFoundException();
+            return false;
+        }
 
+        var diskPath = GetFullPath(__instance, path);
+        var normalizedSubRoot = NormalizeDir(diskPath);
         var wdp = Activator.CreateInstance(WdpType, [new DirectoryInfo(diskPath), true])!;
-        StealthedDirProviders[wdp] = innerProxyVfs;
+        StealthedDirProviders[wdp] = new ProviderContext(context.State, normalizedSubRoot);
 
         __result = wdp;
         return false;
@@ -333,320 +269,468 @@ public static class UserDataPatch
     [StackTraceHidden]
     private static bool WdpPrefixRename(ref object __instance, ref object oldPath, ref object newPath)
     {
-        if (!StealthedDirProviders.TryGetValue(__instance, out var proxyVfs))
+        if (!TryGetContext(__instance, out var context))
             return true;
 
-        proxyVfs.Rename(GetFullPath(__instance, oldPath), GetFullPath(__instance, newPath));
+        context.State.Rename(ToRelative(context, __instance, oldPath), ToRelative(context, __instance, newPath));
         return false;
     }
 
-    /// <summary>
-    ///     Simple VFS that tries to increase performance by reading 'stored' files from disk,
-    ///         and where mutated or newly added files get stored in memory.
-    /// </summary>
-    /// <param name="rootPath">On-disk path that is the root of the VFS.</param>
-    private class ProxyVfs(string rootPath)
+    private static string GetProviderRelative(ProviderContext context)
     {
-        [StackTraceHidden]
-        public bool TryFindNodeAtDisk(string path, [MaybeNullWhen(false)] out INode? node, DirectoryNode? searchedNode = null)
+        var relative = Path.GetRelativePath(context.State.RealRoot, context.ProviderRootFull);
+        return relative == "." ? "" : relative;
+    }
+
+    /// <summary>
+    ///     One session's overlay: reads fall through to the real user-data root, all mutations live in a unique
+    ///         temporary shadow directory, and tombstones mask real entries deleted during the session.
+    /// </summary>
+    private sealed class OverlayState
+    {
+        public readonly string RealRoot;
+        public readonly string ShadowRoot;
+        private readonly HashSet<string> _tombstones = new(StringComparer.Ordinal);
+        private readonly object _gate = new();
+
+        public OverlayState(string realRoot)
         {
-            path = Path.GetRelativePath(RootPath, path);
-            return TryFindNodeAt(path, out node, searchedNode: searchedNode);
+            RealRoot = NormalizeDir(realRoot);
+            ShadowRoot = Path.Combine(Path.GetTempPath(), ".sanabi_userdata_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(ShadowRoot);
+            RegisterShadowRoot(ShadowRoot);
         }
 
-        /// <summary>
-        ///     Takes path relative to root
-        /// </summary>
-        [StackTraceHidden]
-        public bool TryFindNodeAt(string path, [MaybeNullWhen(false)] out INode? node, DirectoryNode? searchedNode = null)
+        private static void RegisterShadowRoot(string shadowRoot)
         {
-            if (path.StartsWith(".."))
-                throw new AccessViolationException();
-
-            searchedNode ??= RootNode;
-            if (path == ".")
-                goto returnSearched;
-
-            var segments = path.Split(Path.DirectorySeparatorChar);
-            if (segments.Length == 0)
-                goto returnSearched;
-
-            var firstSegment = segments[0];
-            if (segments.Length > 1)
+            lock (ShadowRoots)
             {
-                foreach (var (entryName, entryNode) in searchedNode.Entries)
-                {
-                    if (entryName != firstSegment)
-                        continue;
+                ShadowRoots.Add(shadowRoot);
+                if (_cleanupRegistered)
+                    return;
 
-                    // Remove the first segment and the separator
-                    var subPath = path[firstSegment.Length..];
-                    return TryFindNodeAt(subPath, out node, searchedNode: searchedNode);
-                }
+                _cleanupRegistered = true;
+                AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+                {
+                    List<string> roots;
+                    lock (ShadowRoots)
+                    {
+                        roots = [.. ShadowRoots];
+                        ShadowRoots.Clear();
+                    }
+
+                    foreach (var root in roots)
+                    {
+                        try
+                        {
+                            if (Directory.Exists(root))
+                                Directory.Delete(root, recursive: true);
+                        }
+                        catch
+                        {
+                            // Best-effort cleanup of a temp directory on exit.
+                        }
+                    }
+                };
             }
-            else // We are at the last segment; the filename.
-            {
-                foreach (var (entryName, entryNode) in searchedNode.Entries)
-                {
-                    if (entryName != firstSegment)
-                        continue;
+        }
 
-                    node = entryNode;
+        private string RealPath(string relative)
+            => relative.Length == 0 ? RealRoot : Path.Combine(RealRoot, relative);
+
+        private string ShadowPath(string relative)
+            => relative.Length == 0 ? ShadowRoot : Path.Combine(ShadowRoot, relative);
+
+        private bool IsTombstonedLocked(string relative)
+        {
+            if (relative.Length == 0)
+                return false;
+
+            var current = relative;
+            while (current.Length > 0)
+            {
+                if (_tombstones.Contains(current))
                     return true;
-                }
+
+                current = Path.GetDirectoryName(current) ?? "";
             }
 
-            node = null;
             return false;
+        }
 
-        returnSearched:
-            node = searchedNode;
+        private void ClearTombstoneChainLocked(string relative)
+        {
+            if (relative.Length == 0)
+                return;
+
+            var current = relative;
+            while (current.Length > 0)
+            {
+                _tombstones.Remove(current);
+                current = Path.GetDirectoryName(current) ?? "";
+            }
+        }
+
+        private void AddTombstoneTreeLocked(string relative)
+        {
+            _tombstones.Add(relative);
+
+            var realFull = RealPath(relative);
+            if (Directory.Exists(realFull))
+            {
+                foreach (var entry in Directory.EnumerateFileSystemEntries(realFull, "*", SearchOption.AllDirectories))
+                    _tombstones.Add(Path.GetRelativePath(RealRoot, entry));
+            }
+
+            var shadowFull = ShadowPath(relative);
+            if (Directory.Exists(shadowFull))
+            {
+                foreach (var entry in Directory.EnumerateFileSystemEntries(shadowFull, "*", SearchOption.AllDirectories))
+                    _tombstones.Add(Path.GetRelativePath(ShadowRoot, entry));
+            }
+        }
+
+        private bool ShadowExistsLocked(string relative)
+        {
+            var shadowFull = ShadowPath(relative);
+            return File.Exists(shadowFull) || Directory.Exists(shadowFull);
+        }
+
+        private bool RealExistsLocked(string relative)
+        {
+            if (IsTombstonedLocked(relative))
+                return false;
+
+            var realFull = RealPath(relative);
+            return File.Exists(realFull) || Directory.Exists(realFull);
+        }
+
+        public bool Exists(string relative)
+        {
+            lock (_gate)
+                return ShadowExistsLocked(relative) || RealExistsLocked(relative);
+        }
+
+        public bool IsDir(string relative)
+        {
+            lock (_gate)
+            {
+                if (relative.Length == 0)
+                    return true;
+
+                if (IsTombstonedLocked(relative))
+                    return false;
+
+                var shadowFull = ShadowPath(relative);
+                if (Directory.Exists(shadowFull))
+                    return true;
+                if (File.Exists(shadowFull))
+                    return false;
+
+                return Directory.Exists(RealPath(relative));
+            }
+        }
+
+        public void CreateDir(string relative)
+        {
+            lock (_gate)
+            {
+                // Mirror Directory.CreateDirectory failing when a file already occupies the path.
+                if (!IsTombstonedLocked(relative) &&
+                    File.Exists(RealPath(relative)) &&
+                    !Directory.Exists(ShadowPath(relative)))
+                {
+                    Directory.CreateDirectory(RealPath(relative));
+                }
+
+                Directory.CreateDirectory(ShadowPath(relative));
+                ClearTombstoneChainLocked(relative);
+            }
+        }
+
+        public void Delete(string relative)
+        {
+            lock (_gate)
+            {
+                if (!ShadowExistsLocked(relative) && !RealExistsLocked(relative))
+                    return;
+
+                AddTombstoneTreeLocked(relative);
+
+                var shadowFull = ShadowPath(relative);
+                try
+                {
+                    if (Directory.Exists(shadowFull))
+                        Directory.Delete(shadowFull, recursive: true);
+                    else if (File.Exists(shadowFull))
+                        File.Delete(shadowFull);
+                }
+                catch
+                {
+                    // If cleanup fails, the tombstone still hides the path virtually.
+                }
+            }
+        }
+
+        private bool IsVirtualDirectoryLocked(string relative)
+        {
+            if (IsTombstonedLocked(relative))
+                return false;
+
+            var shadowFull = ShadowPath(relative);
+            if (Directory.Exists(shadowFull))
+                return true;
+            if (File.Exists(shadowFull))
+                return false;
+
+            return Directory.Exists(RealPath(relative));
+        }
+
+        private bool EnsureShadowParentLocked(string relative)
+        {
+            var parent = Path.GetDirectoryName(relative) ?? "";
+            if (parent.Length == 0)
+            {
+                Directory.CreateDirectory(ShadowRoot);
+                return true;
+            }
+
+            if (!IsVirtualDirectoryLocked(parent))
+                return false;
+
+            Directory.CreateDirectory(ShadowPath(parent));
             return true;
         }
 
-        [StackTraceHidden]
-        public List<string> EnumerateAllEntries(string diskPath)
+        private void CopyRealToShadowLocked(string relative)
         {
-            // Mirrors Directory.EnumerateFileSystemEntries: missing directory vs. path-is-a-file
-            // are two distinct real .NET failure modes with different exception types.
-            if (!TryFindNodeAt(diskPath, out var node))
-                throw new DirectoryNotFoundException($"Could not find a part of the path '{diskPath}'.");
-
-            if (node is not DirectoryNode directoryNode)
-                throw new IOException($"The parameter is incorrect. : '{diskPath}'.");
-
-            var list = new List<string>();
-            AddAllEnumeratedEntries(diskPath, directoryNode, list);
-            return list;
+            var realFull = RealPath(relative);
+            var shadowFull = ShadowPath(relative);
+            Directory.CreateDirectory(Path.GetDirectoryName(shadowFull)!);
+            File.Copy(realFull, shadowFull, overwrite: true);
         }
 
-        [StackTraceHidden]
-        public static void AddAllEnumeratedEntries(string currentDiskPath, DirectoryNode currentNode, List<string> list)
+        public Stream Open(string relative, FileMode fileMode, FileAccess access, FileShare share)
         {
-            foreach (var (entryName, entryNode) in currentNode.Entries)
+            lock (_gate)
             {
-                var entryDiskPath = currentDiskPath + entryName;
-                list.Add(entryDiskPath);
+                var shadowFull = ShadowPath(relative);
+                var realFull = RealPath(relative);
+                var shadowIsDir = Directory.Exists(shadowFull);
+                var realIsDir = !IsTombstonedLocked(relative) && Directory.Exists(realFull);
 
-                if (entryNode is DirectoryNode entryDirectoryNode)
-                    AddAllEnumeratedEntries(entryDiskPath, entryDirectoryNode, list);
-            }
-        }
+                if (shadowIsDir || realIsDir)
+                    return File.Open(shadowIsDir ? shadowFull : realFull, fileMode, access, share);
 
-        [StackTraceHidden]
-        public static void AddAllEnumeratedNodes(DirectoryNode currentNode, List<INode> list)
-        {
-            foreach (var (_, entryNode) in currentNode.Entries)
-            {
-                if (entryNode is DirectoryNode entryDirectoryNode)
-                    AddAllEnumeratedNodes(entryDirectoryNode, list);
+                var shadowFile = File.Exists(shadowFull);
+                var realFile = !IsTombstonedLocked(relative) && File.Exists(realFull);
+
+                switch (fileMode)
+                {
+                    case FileMode.Open:
+                    case FileMode.Truncate:
+                        if (shadowFile)
+                            return File.Open(shadowFull, fileMode, access, share);
+
+                        if (realFile)
+                        {
+                            if (fileMode == FileMode.Open && access == FileAccess.Read)
+                                return File.Open(realFull, fileMode, access, share);
+
+                            CopyRealToShadowLocked(relative);
+                            return File.Open(shadowFull, fileMode, access, share);
+                        }
+
+                        EnsureShadowParentLocked(relative);
+                        return File.Open(shadowFull, fileMode, access, share);
+
+                    case FileMode.CreateNew:
+                        if (shadowFile)
+                            return File.Open(shadowFull, fileMode, access, share);
+                        if (realFile)
+                            return File.Open(realFull, fileMode, access, share);
+
+                        EnsureShadowParentLocked(relative);
+                        ClearTombstoneChainLocked(relative);
+                        return File.Open(shadowFull, fileMode, access, share);
+
+                    case FileMode.Create:
+                        EnsureShadowParentLocked(relative);
+                        ClearTombstoneChainLocked(relative);
+                        return File.Open(shadowFull, fileMode, access, share);
+
+                    case FileMode.OpenOrCreate:
+                    case FileMode.Append:
+                        if (shadowFile)
+                            return File.Open(shadowFull, fileMode, access, share);
+
+                        if (realFile)
+                        {
+                            if (fileMode == FileMode.OpenOrCreate && access == FileAccess.Read)
+                                return File.Open(realFull, fileMode, access, share);
+
+                            CopyRealToShadowLocked(relative);
+                            return File.Open(shadowFull, fileMode, access, share);
+                        }
+
+                        EnsureShadowParentLocked(relative);
+                        ClearTombstoneChainLocked(relative);
+                        return File.Open(shadowFull, fileMode, access, share);
+
+                    default:
+                        EnsureShadowParentLocked(relative);
+                        return File.Open(shadowFull, fileMode, access, share);
+                }
             }
         }
 
         /// <summary>
-        ///     Mirrors WritableDirProvider.Find, which is just Directory.GetFiles/GetDirectories
-        ///         under the hood: the pattern is matched against each entry's own name (not its
-        ///         full path) using the same "simple" wildcard semantics .NET uses there, and
-        ///         `recursive` controls whether it descends into subdirectories at all.
+        ///     Calls File.Open on a guaranteed-missing path under the existing shadow root so the runtime throws
+        ///         its own <see cref="FileNotFoundException"/> (trusted provenance, H1).
         /// </summary>
         [StackTraceHidden]
-        public (List<string> files, List<string> directories) Find(string pattern, bool recursive)
+        public void ThrowBclFileNotFoundException()
         {
-            var files = new List<string>();
-            var directories = new List<string>();
-            FindRecursive(RootNode, "", pattern, recursive, files, directories);
-            return (files, directories);
+            var missing = Path.Combine(ShadowRoot, "__sanabi_missing_" + Guid.NewGuid().ToString("N"));
+            File.Open(missing, FileMode.Open, FileAccess.Read, FileShare.Read);
         }
 
-        [StackTraceHidden]
-        private static void FindRecursive(DirectoryNode node, string currentPath, string pattern, bool recursive, List<string> files, List<string> directories)
+        public List<string> DirectoryEntries(string relative)
         {
-            foreach (var (entryName, entryNode) in node.Entries)
+            lock (_gate)
             {
-                var entryPath = currentPath + "/" + entryName;
+                var result = new List<string>();
+                if (!IsVirtualDirectoryLocked(relative))
+                    return result;
 
-                if (FileSystemName.MatchesSimpleExpression(pattern, entryName))
+                var children = GetVirtualChildrenLocked(relative);
+                foreach (var (name, _) in children)
+                    result.Add(name);
+
+                return result;
+            }
+        }
+
+        private List<(string Name, bool IsDir)> GetVirtualChildrenLocked(string relative)
+        {
+            var entries = new Dictionary<string, bool>(StringComparer.Ordinal);
+
+            if (!IsTombstonedLocked(relative))
+            {
+                var realFull = RealPath(relative);
+                if (Directory.Exists(realFull))
                 {
-                    if (entryNode is DirectoryNode)
+                    foreach (var entry in Directory.EnumerateFileSystemEntries(realFull))
+                    {
+                        var name = Path.GetFileName(entry);
+                        var childRelative = relative.Length == 0 ? name : Path.Combine(relative, name);
+                        if (!IsTombstonedLocked(childRelative))
+                            entries[name] = Directory.Exists(entry);
+                    }
+                }
+            }
+
+            var shadowFull = ShadowPath(relative);
+            if (Directory.Exists(shadowFull))
+            {
+                foreach (var entry in Directory.EnumerateFileSystemEntries(shadowFull))
+                {
+                    var name = Path.GetFileName(entry);
+                    var childRelative = relative.Length == 0 ? name : Path.Combine(relative, name);
+                    if (!IsTombstonedLocked(childRelative))
+                        entries[name] = Directory.Exists(entry);
+                }
+            }
+
+            var result = new List<(string, bool)>(entries.Count);
+            foreach (var (name, isDir) in entries)
+                result.Add((name, isDir));
+
+            return result;
+        }
+
+        public (List<string> files, List<string> directories) Find(string providerRelative, string pattern, bool recursive)
+        {
+            lock (_gate)
+            {
+                var files = new List<string>();
+                var directories = new List<string>();
+                FindRecursiveLocked(providerRelative, "", pattern, recursive, files, directories);
+                return (files, directories);
+            }
+        }
+
+        private void FindRecursiveLocked(string relative, string displayPath, string pattern, bool recursive, List<string> files, List<string> directories)
+        {
+            if (!IsVirtualDirectoryLocked(relative))
+                return;
+
+            foreach (var (name, isDir) in GetVirtualChildrenLocked(relative))
+            {
+                var entryPath = displayPath + "/" + name;
+                if (FileSystemName.MatchesSimpleExpression(pattern, name))
+                {
+                    if (isDir)
                         directories.Add(entryPath);
                     else
                         files.Add(entryPath);
                 }
 
-                if (recursive && entryNode is DirectoryNode entryDirectoryNode)
-                    FindRecursive(entryDirectoryNode, entryPath, pattern, recursive, files, directories);
-            }
-        }
-
-        [StackTraceHidden]
-        public DirectoryNode FindParentOf(string diskPath)
-        {
-            var parentDir = Directory.GetParent(diskPath)!.FullName;
-            var relativeParentDir = Path.GetRelativePath(RootPath, parentDir);
-
-            if (!TryFindNodeAt(relativeParentDir, out var parentNode) ||
-                parentNode is not DirectoryNode parentDirNode)
-                throw new DirectoryNotFoundException($"Could not find a part of the path '{diskPath}'.");
-
-            return parentDirNode;
-        }
-
-        [StackTraceHidden]
-        public void PopulateFromRoot()
-        {
-            foreach (var entryDiskPath in Directory.EnumerateFileSystemEntries(RootPath))
-            {
-                if (Directory.Exists(entryDiskPath))
-                    SetDir(entryDiskPath, new([]));
-                else if (File.Exists(entryDiskPath))
+                if (recursive && isDir)
                 {
-                    var diskFileNode = new DiskFileNode(entryDiskPath);
-                    SetFile(entryDiskPath, diskFileNode);
+                    var childRelative = relative.Length == 0 ? name : Path.Combine(relative, name);
+                    FindRecursiveLocked(childRelative, entryPath, pattern, recursive, files, directories);
                 }
             }
         }
 
-        [StackTraceHidden]
-        public void SetDir(string diskPath, DirectoryNode directoryNode)
+        public void Rename(string oldRelative, string newRelative)
         {
-            var parentDirNode = FindParentOf(diskPath);
-            parentDirNode.Entries[Path.GetFileName(diskPath)] = directoryNode;
-        }
-
-        [StackTraceHidden]
-        public void SetFile(string diskPath, FileNode fileNode)
-        {
-            var parentDirNode = FindParentOf(diskPath);
-            parentDirNode.Entries[Path.GetFileName(diskPath)] = fileNode;
-        }
-
-        /// <returns>The removed node.</returns>
-        [StackTraceHidden]
-        public INode DeleteAt(string diskPath)
-        {
-            var parentDirNode = FindParentOf(diskPath);
-
-            // Only reachable via Rename now (WdpPrefixDelete pre-checks Exists), which mirrors
-            // File.Move's behaviour for a missing source.
-            if (!parentDirNode.Entries.Remove(Path.GetFileName(diskPath), out var removedNode))
-                throw new FileNotFoundException($"Could not find file '{diskPath}'.");
-
-            return removedNode;
-        }
-
-        [StackTraceHidden]
-        public bool Exists(string diskPath)
-        {
-            var parentDirNode = FindParentOf(diskPath);
-            return parentDirNode.Entries.ContainsKey(Path.GetFileName(diskPath));
-        }
-
-        [StackTraceHidden]
-        public void Rename(string oldDiskPath, string newDiskPath)
-        {
-            // Just detach it
-            var detachedNode = DeleteAt(oldDiskPath);
-
-            var parentNewDirNode = FindParentOf(newDiskPath);
-            parentNewDirNode.Entries[Path.GetFileName(newDiskPath)] = detachedNode;
-        }
-
-        [StackTraceHidden]
-        public ref INode GetNodeRefOrAddDefault(string diskPath)
-        {
-            var parentDirNode = FindParentOf(diskPath);
-            return ref CollectionsMarshal.GetValueRefOrAddDefault(parentDirNode.Entries, Path.GetFileName(diskPath), out _)!;
-        }
-
-        /// <summary>
-        ///     Disk path that this originates from
-        /// </summary>
-        public string RootPath = rootPath;
-        public DirectoryNode RootNode = new([]);
-
-        public interface INode;
-
-        public record class DirectoryNode(Dictionary<string, INode> Entries) : INode;
-
-        public abstract record class FileNode : INode;
-
-        /// <summary>
-        ///     Now-mutated (in the VFS) files that have been transferred from disk to memory.
-        ///         When reading these, they are read from memory.
-        /// </summary>
-        public record class MemoryFileNode(MemoryStream Stream) : FileNode;
-
-        /// <summary>
-        ///     Unmutated (in the VFS) files that are stored on disk, not in memory.
-        ///         When reading these, they are read directly from disk.
-        /// </summary>
-        public record class DiskFileNode(string Path) : FileNode;
-
-        public class ProxyMemoryFileStream(MemoryStream backer, bool canWrite, bool canRead) : Stream
-        {
-            private readonly MemoryStream _backer = backer;
-            private readonly bool _canWrite = canWrite;
-            private readonly bool _canRead = canRead;
-
-            public override bool CanWrite => _canWrite;
-            public override bool CanRead => _canRead;
-            public override bool CanSeek => true;
-            public override long Length => _backer.Length;
-
-            /// <summary>
-            ///     This instance's own position into the shared backing stream.
-            ///         Multiple ProxyMemoryFileStreams can wrap the same MemoryFileNode's
-            ///         backer, each with an independent position, so _backer.Position is
-            ///         only ever a scratch value synced in immediately before use.
-            /// </summary>
-            private long _position = 0;
-
-            public override long Position
+            lock (_gate)
             {
-                get => _position;
-                set => _position = value;
-            }
-
-            [StackTraceHidden]
-            public override int Read(byte[] buffer, int offset, int count)
-            {
-                if (!CanRead)
-                    throw new NotSupportedException("Stream does not support reading.");
-
-                _backer.Position = _position;
-                var bytes = _backer.Read(buffer, offset, count);
-                _position = _backer.Position;
-
-                return bytes;
-            }
-
-            [StackTraceHidden]
-            public override void Write(byte[] buffer, int offset, int count)
-            {
-                if (!CanWrite)
-                    throw new NotSupportedException("Stream does not support writing.");
-
-                _backer.Position = _position;
-                _backer.Write(buffer, offset, count);
-                _position = _backer.Position;
-            }
-
-            [StackTraceHidden]
-            public override long Seek(long offset, SeekOrigin origin)
-            {
-                _position = origin switch
+                if (!ShadowExistsLocked(oldRelative) && !RealExistsLocked(oldRelative))
                 {
-                    SeekOrigin.Begin => offset,
-                    SeekOrigin.Current => _position + offset,
-                    SeekOrigin.End => _backer.Length + offset,
-                    _ => throw new ArgumentOutOfRangeException(nameof(origin)),
-                };
+                    ThrowBclFileNotFoundException();
+                    return;
+                }
 
-                return _position;
+                if (ShadowExistsLocked(newRelative) || RealExistsLocked(newRelative))
+                {
+                    // Let the runtime produce the "destination exists" IOException without mutating anything.
+                    var destShadow = ShadowPath(newRelative);
+                    var destReal = RealPath(newRelative);
+                    var existing = File.Exists(destShadow) || Directory.Exists(destShadow) ? destShadow : destReal;
+                    using var _ = File.Open(existing, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                }
+
+                var oldShadow = ShadowPath(oldRelative);
+                var oldReal = RealPath(oldRelative);
+                var newShadow = ShadowPath(newRelative);
+                var parentWasVirtualDir = EnsureShadowParentLocked(newRelative);
+
+                if (File.Exists(oldShadow))
+                {
+                    if (parentWasVirtualDir)
+                        Directory.CreateDirectory(Path.GetDirectoryName(newShadow)!);
+                    File.Move(oldShadow, newShadow);
+                    _tombstones.Add(oldRelative);
+                    ClearTombstoneChainLocked(newRelative);
+                    return;
+                }
+
+                if (!IsTombstonedLocked(oldRelative) && File.Exists(oldReal))
+                {
+                    if (parentWasVirtualDir)
+                        Directory.CreateDirectory(Path.GetDirectoryName(newShadow)!);
+                    File.Copy(oldReal, newShadow, overwrite: false);
+                    _tombstones.Add(oldRelative);
+                    ClearTombstoneChainLocked(newRelative);
+                    return;
+                }
+
+                // Directories are not used through Rename by the probes; let the runtime report the mismatch.
+                ThrowBclFileNotFoundException();
             }
-
-            public override void Flush() { }
-            public override void SetLength(long value) => _backer.SetLength(value);
         }
     }
 }

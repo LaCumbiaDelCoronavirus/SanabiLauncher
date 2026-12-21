@@ -1,6 +1,8 @@
 using System.Reflection;
 using HarmonyLib;
+using Robust.Shared.ContentPack;
 using Sanabi.Framework.Game.Managers;
+using Sanabi.Framework.Game.Patches;
 using SS14.Launcher.StealthProbe;
 
 // The "fake game" stealth harness. It loads Sanabi into its OWN process, turns hiding on (unless asked not to),
@@ -55,7 +57,39 @@ var report = new List<(string Probe, List<string> Leaks)>
     ("P6 Type.Assembly", Probes.TypeAssemblyName(sanabiType)),
     ("P7 StackTrace", Probes.StackTraces(environmentTrace, exceptionTrace)),
     ("P8 Engine enumerators", Probes.EngineEnumerators(reflectionManager)),
+    ("A1 Assembly list identity", Probes.AssemblyListIdentity(reflectionManager)),
+    ("A2 All-types result type", Probes.AllTypesResultType(reflectionManager)),
+    ("A3 GetTypes array type", Probes.GetTypesArrayType()),
+    ("B1 Enumerator consistency", Probes.EnumeratorConsistency(reflectionManager, typeof(object))),
+    ("C1 Direct lookup", Probes.DirectLookup(sanabiType)),
+    ("D1 Timing depth scaling", Probes.TimingDepthScaling()),
+    ("E0 Bait frames", Probes.BaitFrames()),
 };
+
+if (!expectVisible)
+{
+    // Exercise the user-data overlay and G1-G5/H1 semantics in a real hooked process.
+    UserDataPatch.Patch();
+    var userDataTemp = Path.Combine(Path.GetTempPath(), ".sanabi_probe_userdata_" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(userDataTemp);
+    try
+    {
+        var resourceManager = new ResourceManager();
+        resourceManager.Initialize(userDataTemp, hideRootDir: true);
+        report.Add(("G/H UserData semantics", Probes.UserDataSemantics(resourceManager)));
+    }
+    finally
+    {
+        try
+        {
+            Directory.Delete(userDataTemp, recursive: true);
+        }
+        catch
+        {
+            // ignored
+        }
+    }
+}
 
 Console.WriteLine(expectVisible
     ? "=== stealth probe: --expect-visible (hiding OFF, probes should FIND Sanabi) ==="

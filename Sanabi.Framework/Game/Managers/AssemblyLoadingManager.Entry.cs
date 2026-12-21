@@ -210,7 +210,10 @@ public static partial class AssemblyLoadingManager
     {
         var assembly = modData.Assembly!;
 
-        AssemblyHidingManager.HideAssembly(assembly);
+        // External mods are first-class loaded modules now: NOT hidden. Hiding them while still registering
+        // their types/systems with the engine makes reflection views disagree and reports lying assemblies
+        // (B1/B2/B3). Registering them in LoadedModules makes every view consistent.
+        RegisterLoadedModAssembly(assembly);
         PortModMarseyLogger(assembly);
 
         // 1. Register types with the engine so EntitySystems/Components/Prototypes/serializers get discovered.
