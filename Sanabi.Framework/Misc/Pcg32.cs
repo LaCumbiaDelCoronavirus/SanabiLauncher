@@ -2,17 +2,12 @@
 namespace Sanabi.Framework.Misc;
 
 /// <summary>
-///     Implementation of PCG32; a (pseudo-)random
-///         number generator.
+///     Legacy implementation of PCG32, a non-cryptographic (pseudo-)random number generator.
 /// </summary>
 /// <remarks>
-///     We make our own implementation because
-///         we can't rely on any .NET implementation
-///         to always stay the same.
-///
-///     This should always be provided with an explicit
-///         seed as it will not generate one if given
-///         none.
+///     Not cryptographically secure: its state/outputs are predictable and recoverable, so do NOT use it for
+///     spoofed HWIDs, launcher fingerprints, account seeds, tokens, nonces, or anything an observer can see.
+///     Those now use <see cref="SecureDerivation"/> (HKDF-SHA256) and <c>RandomNumberGenerator</c>.
 /// </remarks>
 public struct Pcg32
 {

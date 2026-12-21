@@ -63,6 +63,45 @@ public sealed class SanabiProxyTest
     }
 
     [Test]
+    public async Task ProbeAcceptsDomainReplyOnConnectWithoutLeakingDns()
+    {
+        await using var proxy = new FakeSocks5Server { ReplyBoundDomain = "proxy-reply.invalid" };
+
+        // CONNECT does not need BND.ADDR; consuming a domain without resolving it is safe.
+        Assert.That(await SanabiProxyProbe.ProbeEndpointAsync(
+            Endpoint(SanabiProxyProtocol.Socks5, proxy.Port), requireUdp: false, CancellationToken.None), Is.Null);
+    }
+
+    [Test]
+    public async Task ProbeRefusesDomainBoundAddressForUdpWithoutLeakingDns()
+    {
+        await using var proxy = new FakeSocks5Server { ReplyBoundDomain = "proxy-reply.invalid" };
+
+        var error = await SanabiProxyProbe.ProbeEndpointAsync(
+            Endpoint(SanabiProxyProtocol.Socks5, proxy.Port), requireUdp: true, CancellationToken.None);
+
+        Assert.That(error, Does.Contain("refusing local DNS resolution"));
+    }
+
+    [Test]
+    public async Task Socks4RefusesHostnamesInsteadOfResolvingLocally()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var accepted = listener.AcceptTcpClientAsync();
+
+        var ex = Assert.ThrowsAsync<SanabiProxyException>(() =>
+            SanabiProxyClient.OpenTunnelAsync(
+                Endpoint(SanabiProxyProtocol.Socks4, port), "leak-check.invalid", 80, CancellationToken.None));
+
+        Assert.That(ex!.Message, Does.Contain("without leaking DNS"));
+        // The client connected to the proxy but must not have started a SOCKS4 CONNECT with a locally resolved IP.
+        using var client = await accepted.WaitAsync(Timeout);
+        Assert.That(client.Client.Available, Is.Zero);
+    }
+
+    [Test]
     public async Task ProbeHandlesHttpConnectAuthentication()
     {
         await using var proxy = new FakeHttpConnectProxy { RequiredUsername = "user", RequiredPassword = "hunter2" };

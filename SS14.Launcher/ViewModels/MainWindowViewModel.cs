@@ -133,7 +133,16 @@ public sealed class MainWindowViewModel : ViewModelBase, IErrorOverlayOwner
         if (_cfg.SelectedLoginId is { } selectedLoginId &&
             _loginMgr.Logins.TryLookup(selectedLoginId, out var loginData))
         {
-            TrySwitchToAccount(loginData);
+            // Program restores the selected account before the UI starts (so its proxy/fingerprint apply to
+            // startup traffic). Don't reactivate the same account here: a duplicate SetActiveAccount would
+            // reload/regenerate per-account values mid-startup and could change the fingerprint/HWID or emit
+            // extra account events. Only re-run the switch when it wasn't restored, or the account is expired
+            // (which still needs to clear it and show the re-login screen).
+            if (_loginMgr.ActiveAccount?.UserId != selectedLoginId ||
+                loginData.Status == AccountLoginStatus.Expired)
+            {
+                TrySwitchToAccount(loginData);
+            }
         }
 
         _loginMgr.AfterActiveAccountUpdate += (acc) =>

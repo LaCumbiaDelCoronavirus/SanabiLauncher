@@ -12,9 +12,9 @@
     release (space-wizards/SS14.Launcher), overriding Launcher.props's fork version (2.21.20).
     Keep in sync with upstream's released <Version> (see the sync-note in Launcher.props).
     -->
-    <Version>0.40.3</Version>
-    <FileVersion>0.40.3.0</FileVersion>
-    <InformationalVersion>0.40.3</InformationalVersion>
+    <Version>0.40.4</Version>
+    <FileVersion>0.40.4.0</FileVersion>
+    <InformationalVersion>0.40.4</InformationalVersion>
   </PropertyGroup>
 
   <!-- Scrub the dev checkout path out of the PDB / stack frames, exactly like Sanabi.Framework does, since

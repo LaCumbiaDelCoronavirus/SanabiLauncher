@@ -50,7 +50,8 @@ public class ServerListTabViewModel : MainWindowTabViewModel
                 case RefreshListStatus.UpdatingMaster:
                     return _loc.GetString("tab-servers-list-status-updating-master");
                 case RefreshListStatus.Pinging:
-                    return "Pinging servers…";
+                    // No server pings happen (permanently disabled); this is just status preparation.
+                    return "Updating servers…";
                 case RefreshListStatus.NotUpdated:
                     return "";
                 case RefreshListStatus.Updated:

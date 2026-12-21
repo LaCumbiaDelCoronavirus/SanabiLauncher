@@ -19,7 +19,11 @@ public enum SanabiProxyProtocol
     /// <summary>HTTP proxy reached over TLS, tunnelling with <c>CONNECT</c>.</summary>
     Https = 1,
 
-    /// <summary>SOCKS4: TCP only, IPv4 only, target resolved locally.</summary>
+    /// <summary>
+    ///     SOCKS4: TCP only, IPv4 only. Only IPv4-literal targets are supported; hostnames are refused rather than
+    ///         resolved locally, because a local DNS lookup would leak outside the proxy. Use SOCKS4a or SOCKS5 for
+    ///         hostnames.
+    /// </summary>
     Socks4 = 2,
 
     /// <summary>SOCKS4a: TCP only, target hostname resolved by the proxy.</summary>

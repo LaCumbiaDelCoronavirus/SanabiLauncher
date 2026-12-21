@@ -1,5 +1,4 @@
 using System;
-using System.Net.NetworkInformation;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Toolkit.Mvvm.ComponentModel;
@@ -8,12 +7,20 @@ using Sanabi.Framework.Misc.Net;
 
 namespace SS14.Launcher.Models.ServerStatus;
 
+/// <summary>
+///     Status data shown for one server.
+/// </summary>
+/// <remarks>
+///     Server pings are PERMANENTLY DISABLED. The launcher must never send ICMP/TCP/UDP/HTTP probes to a game
+///         server (or resolve+probe it) before connecting: any such traffic from the launcher is a launcher-only
+///         detection vector, and the old ICMP ping bursts were visible to server administrators before the game
+///         even connected. Do not re-add ping options, ping helpers, or probe calls here; the only pre-connect
+///         traffic to a game server is its normal /status and /info HTTP requests.
+/// </remarks>
 public sealed class ServerStatusData : ObservableObject, IServerStatusData
 {
-    private static Random SharedRandom = Random.Shared;
     private string? _name;
     private string? _desc;
-    private TimeSpan? _ping;
     private int _playerCount;
     private int _softMaxPlayerCount;
     private DateTime? _roundStartTime;
@@ -34,93 +41,42 @@ public sealed class ServerStatusData : ObservableObject, IServerStatusData
         HubAddress = hubAddress;
     }
 
+    /// <summary>
+    ///     Updates the display-only host address for an expanded server entry.
+    ///     The historical method name is kept for compatibility, but it never pings the server: server pings are
+    ///         permanently disabled (see the class remarks). It only resolves the advertised hostname to an IP
+    ///         for display, and skips even that while a proxy is active so DNS cannot leak outside the proxy.
+    /// </summary>
     public async Task UpdateMiscData()
     {
-        TrueAddress = "Fetching ping…";
+        TrueAddress = "Fetching host…";
 
-        // ICMP can't go through a proxy, and the DNS lookup would happen outside it too.
+        // ICMP/other probing is permanently disabled. The only thing this method may do is a display-only DNS
+        // lookup; skip it while proxied because DNS would go outside the proxy and reveal the real address.
         if (LazySanabiConfig.ProxyActive)
         {
             TrueAddress = "N/A [hidden while a proxy profile is in use]";
-            _baseDisplayedPing = "N/A [pinging disabled while a proxy profile is in use]";
-
             MiscDataUpdateCallback?.Invoke();
             return;
         }
 
-        // Update IP
-        var uri = await UpdateTrueIp();
-        MiscDataUpdateCallback?.Invoke();
-
-        if (!LazySanabiConfig.PingServers)
-        {
-            _baseDisplayedPing = "N/A [pinging disabled]";
-
-            MiscDataUpdateCallback?.Invoke();
-            return;
-        }
-
-        // Update ping
-        if (uri != null)
-        {
-            var lastStatus = IPStatus.Unknown;
-
-            var successfulAttempts = 0;
-            var totalSuccessfulMilliseconds = 0;
-
-            _baseDisplayedPing = "Fetching ping…";
-            MiscDataUpdateCallback?.Invoke();
-
-            for (var failedAttempts = 0; failedAttempts < SanabiGlobal.MaximumPingQueryAttempts; failedAttempts++)
-            {
-                if (LazySanabiConfig.RandomiseServerPingQueryDelay)
-                {
-                    var next = SharedRandom.NextDouble();
-                    var minSeconds = SanabiGlobal.MinPingQueryInterval.TotalSeconds;
-                    var maxSeconds = SanabiGlobal.MaxPingQueryInterval.TotalSeconds;
-
-                    await Task.Delay(TimeSpan.FromSeconds(minSeconds + (maxSeconds - minSeconds) * next));
-                }
-                else
-                    await Task.Delay(SanabiGlobal.MinPingQueryInterval);
-
-                // This could definitely use averaging out the ping over multiple attempts
-                var (newStatus, timeSpent) = await TryPing(uri);
-                lastStatus = newStatus;
-
-                if (lastStatus == IPStatus.Success)
-                {
-                    successfulAttempts++;
-                    totalSuccessfulMilliseconds += timeSpent;
-
-                    continue;
-                }
-            }
-
-            if (successfulAttempts < SanabiGlobal.MinimumSuccessfulPingQueryAttempts)
-                _baseDisplayedPing = $"ERR [IPStatus: {lastStatus}] [{successfulAttempts} pings succeeded, but at least {SanabiGlobal.MinimumSuccessfulPingQueryAttempts} successful pings were required]";
-            else
-                _baseDisplayedPing = $"avg. {totalSuccessfulMilliseconds / successfulAttempts}ms [{successfulAttempts}/{SanabiGlobal.MaximumPingQueryAttempts} successful pings]";
-        }
-        else
-            _baseDisplayedPing = "ERR [bad URI]";
-
+        await UpdateTrueIp();
         MiscDataUpdateCallback?.Invoke();
     }
 
-    private async Task<Uri?> UpdateTrueIp()
+    private async Task UpdateTrueIp()
     {
         // not dns
         if (!Uri.TryCreate(Address, UriKind.Absolute, out var uri))
         {
             TrueAddress = "ERR [bad URI]";
-            return null;
+            return;
         }
 
         if (await NetHelpers.TryParseHostToIp(uri.Host, forgiving: true) is not { } ipAddress)
         {
             TrueAddress = "ERR [couldn't get host IP]";
-            return uri;
+            return;
         }
 
         if (uri.Port == -1)
@@ -129,28 +85,23 @@ public sealed class ServerStatusData : ObservableObject, IServerStatusData
             TrueAddress = $"{ipAddress}:{uri.Port}";
 
         TrueAddressResolved = true;
-        return uri;
-    }
-
-    private async Task<(IPStatus, int)> TryPing(Uri uri)
-    {
-        var (icmpPingSuccess, icmpRoundTripTime, status) = await NetHelpers.TryPingIcmpAsync(uri);
-
-        if (!icmpPingSuccess)
-            return (status, 0);
-
-        return (status, icmpRoundTripTime!.Value.Milliseconds);
     }
 
     public Action? MiscDataUpdateCallback = null;
     public bool TrueAddressResolved = false;
-    public string TrueAddress = "Fetching ping…"; // Actual IP, where Address can just point to a site, this points to the host. Resolved when fetching server status
+    public string TrueAddress = "Fetching host…"; // Display-only: actual IP where Address may be a site. Resolved on expand; never probed/pinged.
 
-    private string _baseDisplayedPing = "Fetching ping…";
-    public string DisplayedPing => _baseDisplayedPing +
-        (LazySanabiConfig.PingServers && _status != ServerStatusCode.Online && Status != ServerStatusCode.FetchingStatus ?
-            " [server is reachable by IP, but is unjoinable]" :
-            "");
+    /// <summary>
+    ///     Fixed placeholder shown instead of a ping estimate. Server pings are permanently disabled because
+    ///         launcher-originated probes before connecting are a detection vector (see class remarks).
+    /// </summary>
+    public const string PingsDisabledDisplay = "N/A [server pings permanently disabled]";
+
+    /// <summary>
+    ///     Always <see cref="PingsDisabledDisplay"/>; retained so the expanded server entry can explain why no
+    ///         ping is shown. Do not reintroduce ping measurement here (see class remarks).
+    /// </summary>
+    public string DisplayedPing => PingsDisabledDisplay;
 
     public string Address { get; }
     public string? HubAddress { get; }
@@ -182,12 +133,12 @@ public sealed class ServerStatusData : ObservableObject, IServerStatusData
     }
 
     /// <summary>
-    ///     Round-trip-time between the client and server.
+    ///     Always null: server pings are permanently disabled (see class remarks).
     /// </summary>
     public TimeSpan? Ping
     {
-        get => _ping;
-        set => SetProperty(ref _ping, value);
+        get => null;
+        set { }
     }
 
     public ServerStatusCode Status

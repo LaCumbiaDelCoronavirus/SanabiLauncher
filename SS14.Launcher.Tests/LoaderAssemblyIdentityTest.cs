@@ -26,7 +26,7 @@ namespace SS14.Launcher.Tests;
 public sealed class LoaderAssemblyIdentityTest
 {
     // Must match <Version> in SS14.Loader/SS14.Loader.csproj (upstream space-wizards/SS14.Launcher release).
-    private static readonly Version ExpectedVersion = new(0, 40, 3, 0);
+    private static readonly Version ExpectedVersion = new(0, 40, 4, 0);
 
     // AssemblyRefs that would betray the fork and must not appear in the loader manifest.
     private static readonly string[] ForbiddenReferences = ["Sanabi.Framework", "SS14.Common"];

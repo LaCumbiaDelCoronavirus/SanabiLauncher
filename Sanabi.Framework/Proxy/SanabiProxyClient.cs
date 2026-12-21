@@ -58,7 +58,7 @@ public static class SanabiProxyClient
                     break;
                 case SanabiProxyProtocol.Socks5:
                     await Socks5AuthenticateAsync(stream, proxy, cancel).ConfigureAwait(false);
-                    await Socks5CommandAsync(stream, Socks5CommandConnect, host, port, cancel).ConfigureAwait(false);
+                    await Socks5CommandAsync(stream, Socks5CommandConnect, host, port, needEndpoint: false, cancel).ConfigureAwait(false);
                     break;
                 default:
                     throw new SanabiProxyException($"Unsupported proxy protocol {proxy.Protocol}.");
@@ -90,7 +90,7 @@ public static class SanabiProxyClient
 
             // We don't know which local address/port the datagrams will come from ahead of time, so send the
             // all-zeroes address, which per RFC 1928 means "unknown".
-            var relay = await Socks5CommandAsync(stream, Socks5CommandUdpAssociate, IPAddress.Any.ToString(), 0, cancel)
+            var relay = await Socks5CommandAsync(stream, Socks5CommandUdpAssociate, IPAddress.Any.ToString(), 0, needEndpoint: true, cancel)
                 .ConfigureAwait(false);
 
             // Many servers answer with the unspecified address, meaning "the address you're already talking to".
@@ -240,8 +240,13 @@ public static class SanabiProxyClient
         WritePort(request, port);
 
         string? remoteHost = null;
-        if (IPAddress.TryParse(host, out var address) && address.AddressFamily == AddressFamily.InterNetwork)
+        if (IPAddress.TryParse(host, out var address))
+        {
+            if (address.AddressFamily != AddressFamily.InterNetwork)
+                throw new SanabiProxyException("SOCKS4 only supports IPv4 targets.");
+
             request.Write(address.GetAddressBytes());
+        }
         else if (proxy.Protocol == SanabiProxyProtocol.Socks4a)
         {
             // 0.0.0.x with x != 0 tells a SOCKS4a server to resolve the hostname that follows the user ID.
@@ -250,10 +255,10 @@ public static class SanabiProxyClient
         }
         else
         {
-            // Plain SOCKS4 only speaks IPv4, so we have to resolve here.
-            var resolved = (await Dns.GetHostAddressesAsync(host, AddressFamily.InterNetwork, cancel).ConfigureAwait(false))
-                .FirstOrDefault() ?? throw new SanabiProxyException($"SOCKS4 needs an IPv4 address, but '{host}' has none.");
-            request.Write(resolved.GetAddressBytes());
+            // Plain SOCKS4 can only carry an IPv4 literal. Resolving the hostname locally here would send a DNS
+            // query outside the proxy, defeating the point of proxying; fail closed instead of leaking DNS.
+            throw new SanabiProxyException(
+                $"SOCKS4 cannot carry hostname '{host}' without leaking DNS; use SOCKS4a or SOCKS5 so the proxy resolves it.");
         }
 
         request.Write(Encoding.UTF8.GetBytes(proxy.Username));
@@ -332,8 +337,21 @@ public static class SanabiProxyClient
             throw new SanabiProxyException("SOCKS5 proxy rejected the username/password.");
     }
 
-    /// <returns>The bound address from the reply (for UDP ASSOCIATE, where to send datagrams).</returns>
-    private static async Task<IPEndPoint> Socks5CommandAsync(Stream stream, byte command, string host, int port, CancellationToken cancel)
+    /// <summary>
+    ///     Sends a SOCKS5 command and consumes its reply.
+    ///     Never resolves a hostname from the proxy's BND.ADDR locally: that would leak DNS to the local resolver
+    ///         (and let a proxy trigger arbitrary local DNS lookups). For CONNECT the bound address is ignored; for
+    ///         UDP ASSOCIATE a domain reply is refused rather than resolved locally.
+    /// </summary>
+    /// <param name="needEndpoint">True for UDP ASSOCIATE, where the bound endpoint is needed.</param>
+    /// <returns>The bound address from the reply (only meaningful when <paramref name="needEndpoint"/> is true).</returns>
+    private static async Task<IPEndPoint> Socks5CommandAsync(
+        Stream stream,
+        byte command,
+        string host,
+        int port,
+        bool needEndpoint,
+        CancellationToken cancel)
     {
         using var request = new MemoryStream();
         request.Write([Socks5Version, command, 0]);
@@ -364,8 +382,14 @@ public static class SanabiProxyClient
                 await ReadExactlyAsync(stream, length, cancel).ConfigureAwait(false);
                 var name = new byte[length[0]];
                 await ReadExactlyAsync(stream, name, cancel).ConfigureAwait(false);
-                boundAddress = (await Dns.GetHostAddressesAsync(Encoding.ASCII.GetString(name), cancel).ConfigureAwait(false))
-                    .FirstOrDefault() ?? IPAddress.Any;
+
+                // Consume the name without DNS resolution. CONNECT doesn't need BND.ADDR; UDP would need an
+                // endpoint, so a domain there is refused fail-closed instead of leaking a local DNS lookup.
+                if (needEndpoint)
+                    throw new SanabiProxyException(
+                        $"SOCKS5 proxy replied with hostname '{Encoding.ASCII.GetString(name)}'; refusing local DNS resolution.");
+
+                boundAddress = IPAddress.None;
                 break;
             default:
                 throw new SanabiProxyException($"SOCKS5 proxy sent an unknown address type ({head[3]}).");

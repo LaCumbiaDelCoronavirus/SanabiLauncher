@@ -77,6 +77,11 @@ public sealed class DataManager : ReactiveObject
     public string SpoofedFingerprint = string.Empty;
     public event Action? OnSpoofedFingerprintRegenerated;
 
+    // Used while no account is active (including before the selected account is restored). Generated once per
+    // launcher process with the OS CSPRNG (Guid.NewGuid) instead of falling back to the default seed, which would
+    // give every logged-out user the same spoofed fingerprint before they ever connect.
+    private readonly Guid _loggedOutSpoofedFingerprint = Guid.NewGuid();
+
     private bool _passSpoofedFingerprint = false;
     private LoginManager? _loginManager;
 
@@ -341,12 +346,31 @@ public sealed class DataManager : ReactiveObject
     /// </summary>
     public void RegenerateSpoofedFingerprint()
     {
-        var seed = BitConverter.ToUInt64(BitConverter.GetBytes(GetActiveAccountCVarOrDefault(SanabiAccountCVars.SpoofingSeed)), 0);
-        SpoofedFingerprint = new Pcg32(seed).NextGuid().ToString();
+        if (_loginManager?.ActiveAccount is { } activeAccount)
+        {
+            var seed = BitConverter.ToUInt64(
+                BitConverter.GetBytes(GetAccountCVarOrDefault(SanabiAccountCVars.SpoofingSeed, activeAccount.UserId)),
+                0);
+            SpoofedFingerprint = DeriveSpoofedFingerprint(seed).ToString();
+        }
+        else
+        {
+            SpoofedFingerprint = _loggedOutSpoofedFingerprint.ToString();
+        }
+
         OnSpoofedFingerprintRegenerated?.Invoke();
 
         Log.Information($"НАШ fingerprint: {SpoofedFingerprint}");
     }
+
+    /// <summary>
+    ///     Derives the spoofed launcher fingerprint for an account seed. Domain-separated HKDF-SHA256 (see
+    ///         <see cref="SecureDerivation"/>) from <see cref="Sanabi.Framework.Game.Patches.HwidPatch"/>'s HWID,
+    ///         so the fingerprint sent in HTTP headers cannot be predicted from or correlated with the spoofed
+    ///         HWID sent after connecting, even though both share the account seed.
+    /// </summary>
+    internal static Guid DeriveSpoofedFingerprint(ulong seed)
+        => SecureDerivation.DeriveGuid(seed, SecureDerivation.LauncherFingerprintDomain);
 
     /// <summary>
     ///     Reloads CVars from the SQLite DB.

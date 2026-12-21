@@ -643,6 +643,57 @@ public partial class Connector : ReactiveObject
             .MaxBy(m => m.Version)?.m;
     }
 
+    /// <summary>
+    ///     Environment variables the launcher sets on a game process (or that a previous game process may have
+    ///         inherited/been redialled with). They must be cleared before applying this launch's values: otherwise
+    ///         a redial from an earlier run can leak stale auth/HWID/Harmony/module/module-path settings into the
+    ///         next game, affecting whether HWID is sent and what the engine loads.
+    /// </summary>
+    private static readonly string[] PerLaunchEnvVars =
+    [
+        // Robust auth config.
+        "ROBUST_AUTH_TOKEN",
+        "ROBUST_AUTH_USERID",
+        "ROBUST_AUTH_PUBKEY",
+        "ROBUST_AUTH_SERVER",
+        "ROBUST_AUTH_ALLOW_HWID",
+
+        // Launcher/loader config.
+        "SS14_LOADER_CONTENT_DB",
+        "SS14_LOADER_CONTENT_VERSION",
+        "SS14_LOADER_OVERLAY_ZIP",
+        "SS14_DISABLE_SIGNING",
+        "SS14_LAUNCHER_PATH",
+        "SS14_LOG_CLIENT",
+        "HARMONY_DEBUG",
+
+        // CoreCLR test/diagnostic tracing (test launches set these).
+        "COREHOST_TRACE",
+        "COREHOST_TRACE_VERBOSITY",
+        "COREHOST_TRACEFILE",
+
+        // .NET config / performance tuning.
+        "DOTNET_MULTILEVEL_LOOKUP",
+        "DOTNET_TieredPGO",
+        "DOTNET_TC_QuickJitForLoops",
+        "DOTNET_ReadyToRun",
+        "DOTNET_gcServer",
+    ];
+
+    private static void ClearPerLaunchEnvironment(ProcessStartInfo startInfo)
+    {
+        foreach (var name in PerLaunchEnvVars)
+            startInfo.EnvironmentVariables.Remove(name);
+
+        // Engine module paths are dynamic (ROBUST_MODULE_<NAME>), so clear them by prefix.
+        foreach (var name in startInfo.EnvironmentVariables.Keys.Cast<string>()
+                     .Where(name => name.StartsWith("ROBUST_MODULE_", StringComparison.OrdinalIgnoreCase))
+                     .ToArray())
+        {
+            startInfo.EnvironmentVariables.Remove(name);
+        }
+    }
+
     private async Task<Process?> LaunchClient(
         ContentLaunchInfo launchInfo,
         IEnumerable<string> extraArgs,
@@ -665,6 +716,10 @@ public partial class Connector : ReactiveObject
         }
 
         var startInfo = await GetLoaderStartInfo(direct);
+
+        // Never inherit stale launcher-managed config from the parent/redial environment; only this launch's
+        // values are allowed through (see PerLaunchEnvVars).
+        ClearPerLaunchEnvironment(startInfo);
 
         session.ViaOpen = startInfo.FileName == "open";
         session.Route = session.ViaOpen ? "open" : "direct";

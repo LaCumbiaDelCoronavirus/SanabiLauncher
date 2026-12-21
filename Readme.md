@@ -41,6 +41,7 @@ Features include:
     - - When the HWId spoofing patch is enabled and active, the randomly generated HWId uses this seed to stay the same if the seed is the same.
       - Also used for spoofing of the launcher fingerprint; the unique header which the launcher sends in every HTTP request, that can be used as a vector of detection.
   - Options to disable aforementioned launcher fingerprint
+  - Server pings are permanently disabled: the launcher probing game servers before you connect is a detection vector
 - UserData virtualisation (AdminInfoSystem GEEEEEEEEEG)
 
 Info for mod development:

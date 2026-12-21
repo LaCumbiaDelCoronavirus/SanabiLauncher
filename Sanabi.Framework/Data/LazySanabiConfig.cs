@@ -6,15 +6,13 @@ namespace Sanabi.Framework.Data;
 public static class LazySanabiConfig
 {
     // For launcher process
-    /// <inheritdoc cref="SanabiCVars.PingServers"/>
-    public static bool PingServers = true;
-
-    /// <inheritdoc cref="SanabiCVars.RandomiseServerPingQueryDelay"/>
-    public static bool RandomiseServerPingQueryDelay = true;
+    // Server-ping flags were permanently removed with the ping feature: the launcher must never probe game
+    // servers before connecting (see ServerStatusData). Do not re-add them here.
 
     /// <summary>
-    ///     Whether a proxy profile is in use. Server pings (ICMP) and their DNS lookups can't go through a proxy,
-    ///         so they're skipped while this is set rather than reveal the real address to the server.
+    ///     Whether a proxy profile is in use. The display-only host DNS lookup can't go through a proxy, so it is
+    ///         skipped while this is set rather than reveal the real address to the server. (Server pings are
+    ///         permanently disabled regardless of proxy state.)
     /// </summary>
     public static volatile bool ProxyActive;
 

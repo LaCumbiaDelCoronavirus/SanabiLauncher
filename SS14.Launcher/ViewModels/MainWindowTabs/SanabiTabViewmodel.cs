@@ -11,6 +11,7 @@ using System;
 using System.Linq;
 using ReactiveUI;
 using System.IO;
+using System.Security.Cryptography;
 
 namespace SS14.Launcher.ViewModels.MainWindowTabs;
 
@@ -29,8 +30,8 @@ public class SanabiTabViewModel : MainWindowTabViewModel
         Cfg = Locator.Current.GetRequiredService<DataManager>();
         RefreshMods();
 
-        LazySanabiConfig.PingServers = Cfg.GetCVar(SanabiCVars.PingServers);
-        LazySanabiConfig.RandomiseServerPingQueryDelay = Cfg.GetCVar(SanabiCVars.RandomiseServerPingQueryDelay);
+        // Server-ping toggles were permanently removed (not hidden): launcher-side probes to game servers before
+        // connecting are a detection vector. See ServerStatusData for the full rationale.
     }
 
     // Binding; do not rename/remove/change signature
@@ -177,29 +178,8 @@ public class SanabiTabViewModel : MainWindowTabViewModel
         }
     }
 
-    public bool PingServers
-    {
-        get => Cfg.GetCVar(SanabiCVars.PingServers);
-        set
-        {
-            Cfg.SetCVar(SanabiCVars.PingServers, value);
-            Cfg.CommitConfig();
-
-            LazySanabiConfig.PingServers = value;
-        }
-    }
-
-    public bool RandomiseServerPingQueryDelay
-    {
-        get => Cfg.GetCVar(SanabiCVars.RandomiseServerPingQueryDelay);
-        set
-        {
-            Cfg.SetCVar(SanabiCVars.RandomiseServerPingQueryDelay, value);
-            Cfg.CommitConfig();
-
-            LazySanabiConfig.RandomiseServerPingQueryDelay = value;
-        }
-    }
+    // PingServers / RandomiseServerPingQueryDelay bindings were permanently removed with the ping feature.
+    // Do not reintroduce any UI that enables pre-connect server probing.
 
     public bool PrioritiseDownloads
     {
@@ -247,8 +227,9 @@ public class SanabiTabViewModel : MainWindowTabViewModel
     // Binding; do not rename/remove/change signature
     public void RegenerateAccountSeed()
     {
+        // CSPRNG, not System.Random: this seed controls spoofed HWID/fingerprint and must be unpredictable.
         var bytes = (Span<byte>)stackalloc byte[8];
-        new Random().NextBytes(bytes);
+        RandomNumberGenerator.Fill(bytes);
 
         // setting cvar is redundant here
         SpoofingSeedText = BitConverter.ToUInt64(bytes).ToString();

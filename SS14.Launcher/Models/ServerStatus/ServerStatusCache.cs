@@ -101,8 +101,9 @@ public sealed class ServerStatusCache : IServerSource
             var statusAddr = UriHelper.GetServerStatusAddress(parsedAddress);
             data.Status = ServerStatusCode.FetchingStatus;
 
-            _ = data.UpdateMiscData();
-
+            // Server pings are PERMANENTLY DISABLED: this status GET is the only request the launcher makes to
+            // this game server here. Do not add ICMP/UDP/TCP/HTTP probes before connecting — launcher-originated
+            // probes are a detection vector, and status is fetched automatically for favourites/startup.
             ServerApi.ServerStatus status;
             try
             {

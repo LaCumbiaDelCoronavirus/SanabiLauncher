@@ -226,14 +226,18 @@ public static class IpcManager
     ///     Creates a <see cref="NamedPipeServerStream"/>.
     /// </summary>
     private static NamedPipeServerStream InitiateServer(string pipeName, PipeDirection pipeDirection = PipeDirection.InOut, int maxInstances = 1)
-        // Asynchronous, since every server here is driven through the async stream calls.
-        => new(pipeName, pipeDirection, maxInstances, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+        // Asynchronous (every server here is driven through async stream calls) and CurrentUserOnly: the pipe
+        // carries the Sanabi config (including spoof seed and proxy credentials) and crash/lifeline data, so no
+        // other local user may connect to or impersonate it.
+        => new(pipeName, pipeDirection, maxInstances, PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
 
     /// <summary>
     ///     Creates a <see cref="NamedPipeClientStream"/>.
     /// </summary>
     private static NamedPipeClientStream InitiateClient(string pipeName, PipeDirection pipeDirection = PipeDirection.InOut)
-        => new(".", pipeName, pipeDirection);
+        // Match the server's CurrentUserOnly boundary (see InitiateServer).
+        => new(".", pipeName, pipeDirection, PipeOptions.CurrentUserOnly);
 
 
     /// <summary>

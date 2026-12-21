@@ -184,7 +184,6 @@ internal class Program
         }
 
         loader = (ILoaderEntryPoint)Activator.CreateInstance(type)!;
-        Console.WriteLine($"Got loader assembly: {clientAssembly.FullName}");
         return true;
     }
 
@@ -226,8 +225,6 @@ internal class Program
             return 1;
         }
 
-        Console.WriteLine($"Starting loader");
-
         var robustPath = args[0];
         var sig = Convert.FromHexString(args[1]);
         var keyPath = args[2];
@@ -262,15 +259,9 @@ internal class Program
             return 3;
         }
 
-        foreach (var asmLoadContext in AssemblyLoadContext.All)
-        {
-            Console.WriteLine("{0}:", asmLoadContext.Name);
-            foreach (var asm in asmLoadContext.Assemblies)
-            {
-                Console.WriteLine("  {0}", asm.GetName().Name);
-            }
-        }
-
+        // Deliberately do NOT enumerate AssemblyLoadContext.All here: doing so printed Sanabi.Framework,
+        //     0Harmony and the rest of the fork's assemblies into the captured game log/stderr. Anything that can
+        //     read the game's output must not get a fork assembly list after the game exits.
         return 0;
     }
 }

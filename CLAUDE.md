@@ -103,7 +103,7 @@ Never add a code path that falls back to a direct connection when a proxy is dow
 - **Launcher HTTP** — the shared `HttpClient` (built by `SanabiProxyHttp.CreateHttpClient`) asks the manager for the
   current proxy on every request (`SanabiLauncherWebProxy`), and its guard handler throws
   `SanabiProxyBlockedException` while the profile is down. Any new launcher network path must go through that
-  client; ICMP pings are skipped entirely while a proxy is active (`LazySanabiConfig.ProxyActive`).
+  client. Server pings (ICMP/any pre-connect probe) are **permanently disabled** — not a toggle — because launcher-originated probes to game servers are a detection vector; the display-only host DNS lookup is skipped entirely while a proxy is active (`LazySanabiConfig.ProxyActive`). Never create a standalone `HttpClient`/socket for launcher traffic (the old HTTP self-test did, bypassing the proxy gate and identity headers), and never resolve target hostnames locally when a proxy is active (`SOCKS4` hostnames are refused rather than leaked). The selected account is restored before the UI starts any traffic so its proxy/fingerprint apply to the first request, and IPC pipes are `CurrentUserOnly`.
 - **Game UDP** — Lidgren sends via raw `sendto`/`recvfrom` P/Invoke, which Harmony can't intercept. So `Connector`
   starts a `SanabiSocks5UdpRelay` (SOCKS5 UDP ASSOCIATE) in the launcher process and gives the game the relay's
   loopback address as `--connect-address`; the game never learns the real server address.

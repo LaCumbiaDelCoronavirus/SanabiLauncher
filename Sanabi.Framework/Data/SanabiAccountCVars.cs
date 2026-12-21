@@ -25,7 +25,8 @@ public static partial class SanabiAccountCVars
     /// <summary>
     ///     Seed to be used for generating HWID in <see cref="Game.Patches.HwidPatch"/>, and spoofed fingerprint.
     ///         This is an ulong value bit-interpreted as a long. This is done because SQLite
-    ///         is weird with ulong values.
+    ///         is weird with ulong values. Freshly generated seeds must come from a CSPRNG
+    ///         (<see cref="System.Security.Cryptography.RandomNumberGenerator"/>); derivations use HKDF-SHA256.
     /// </summary>
     public static readonly CVarDef<long> SpoofingSeed = CVarDef.Create("SpoofingSeed", 1L);
 

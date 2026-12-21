@@ -74,15 +74,7 @@ public static partial class SanabiCVars
     /// </summary>
     public static readonly CVarDef<bool> EnableStockHub = CVarDef.Create("EnableStockHub", true);
 
-    /// <summary>
-    ///     Should server ping be determined when opening their dropdown? Some ABSOLUTELY 'SESSED servers might use
-    ///         this to detect you using sanabilauncher
-    /// </summary>
-    public static readonly CVarDef<bool> PingServers = CVarDef.Create("PingServers", true);
-
-    /// <summary>
-    ///     When <see cref="PingServers"/> is enabled, do we randomise the delay between pings using
-    ///         the values in SanabiGlobal?
-    /// </summary>
-    public static readonly CVarDef<bool> RandomiseServerPingQueryDelay = CVarDef.Create("RandomiseServerPingQueryDelay", true);
+    // Server-ping settings (PingServers / RandomiseServerPingQueryDelay) were PERMANENTLY REMOVED, not merely
+    // disabled: launcher-side ICMP/probe traffic to game servers before connecting is a detection vector.
+    // See SS14.Launcher.Models.ServerStatus.ServerStatusData for the full rationale. Do not add a toggle back.
 }

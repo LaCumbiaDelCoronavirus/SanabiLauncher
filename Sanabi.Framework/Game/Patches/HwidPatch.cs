@@ -30,8 +30,12 @@ public static class HwidPatch
 
         var hwidByteLength = (int?)PatchHelpers.GetConstantFieldValue(hwidType, "LengthHwid") ?? 32;
 
-        SpoofedHwid = new byte[hwidByteLength];
-        new Pcg32(SanabiConfig.ProcessConfig.HwidPatchSeed).NextBytes(SpoofedHwid);
+        // HKDF-SHA256 rather than a non-cryptographic PRNG: the HWID is visible to game servers and must not
+        // leak or correlate with the spoofed launcher fingerprint (which shares the same account seed).
+        SpoofedHwid = SecureDerivation.DeriveBytes(
+            SanabiConfig.ProcessConfig.HwidPatchSeed,
+            SecureDerivation.HwidDomain,
+            hwidByteLength);
 
         PatchHelpers.PatchMethod(
             hwidType,

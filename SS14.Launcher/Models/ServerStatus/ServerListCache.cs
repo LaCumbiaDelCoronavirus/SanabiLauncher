@@ -134,25 +134,14 @@ public sealed class ServerListCache : ReactiveObject, IServerSource
                 }
             }
 
+            // Server pings are PERMANENTLY DISABLED. This status transition used to correspond to ICMP pings;
+            // it now only builds entries from the hub-provided status. Never probe game servers from here:
+            // launcher-originated probes before connecting are a detection vector.
             Status = RefreshListStatus.Pinging;
-            var serverTasks = entries.Select(/*async */entry =>
+            var serverTasks = entries.Select(entry =>
             {
                 var statusData = new ServerStatusData(entry.Address, entry.HubAddress);
                 TimeSpan? roundTripTime = null;
-                /*
-                try
-                {
-                    // TODO: Do something not as trash as this
-                    var (pingSuccess, maybeRoundTripTime) = await NetHelpers.TryPingIcmpAsync(entry.Address);
-                    if (pingSuccess)
-                        roundTripTime = maybeRoundTripTime;
-                }
-                catch (Exception ex)
-                {
-                    SanabiLogger.LogError($"Exception! {ex}");
-                    return statusData;
-                }
-                */
                 ServerStatusCache.ApplyStatus(statusData, entry.StatusData, roundTripTime);
                 return statusData;
             });
@@ -232,7 +221,8 @@ public enum RefreshListStatus
     UpdatingMaster,
 
     /// <summary>
-    /// Pinging servers while updating master btw if that even matters.
+    ///     Status entries being prepared after fetching hubs. Historically this was when servers were pinged;
+    ///         server pings are permanently disabled (see ServerStatusData remarks for why).
     /// </summary>
     Pinging,
 

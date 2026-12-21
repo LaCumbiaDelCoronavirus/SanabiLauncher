@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
-using System.Net.Http.Headers;
 using System.Runtime.InteropServices;
 using System.Text;
 using Avalonia;
@@ -216,8 +215,9 @@ internal static class Program
         // Before the HTTP client exists: every request it makes goes through the proxy gate.
         var proxyManager = new SanabiProxyManager(cfg);
         var http = SanabiProxyHttp.CreateHttpClient(proxyManager);
-        http.DefaultRequestHeaders.UserAgent.Add(
-            new ProductInfoHeaderValue(LauncherVersion.Name, LauncherVersion.Version?.ToString()));
+        // Match the upstream launcher's User-Agent. This header reaches game servers on /status, /info and
+        // server-status requests before the game even connects, so the fork version must not appear here.
+        http.DefaultRequestHeaders.UserAgent.Add(LauncherVersion.CreateUserAgentHeader());
 
         cfg.GetCVarEntry(SanabiCVars.PassFingerprint).PropertyChanged += (_, _) => OnCheckHeaders();
         cfg.GetCVarEntry(SanabiCVars.PassSpoofedFingerprint).PropertyChanged += (_, _) => OnCheckHeaders();
@@ -249,6 +249,9 @@ internal static class Program
         loginManager.AfterActiveAccountUpdate += SanabiAuthManager.OnAccountUpdated;
         proxyManager.Initialize(loginManager);
         loginManager.Initialise();
+        // Restore the active account now, before the UI starts any startup HTTP traffic, so the account's proxy
+        // profile and spoofed fingerprint apply to every request from the very first one.
+        loginManager.RestoreSelectedAccount();
 
         var engineManager = new EngineManagerDynamic();
 

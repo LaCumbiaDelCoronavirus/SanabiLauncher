@@ -165,6 +165,7 @@ public sealed class ServerEntryViewModel : ObservableRecipient, IRecipient<Favor
 
     public string ViewedAddress => $"Advertised address: {_cacheData.Address}";
     public string TrueAddress => $"Host address: {_cacheData.TrueAddress}";
+    // Server pings are permanently disabled; this always renders the fixed explanation from ServerStatusData.
     public string DisplayedPing => $"Estimated ping: {_cacheData.DisplayedPing}";
     public string MapName => $"Map: {_cacheData.MapName}";
     public string DisplayedPreset => $"Gamemode: {_cacheData.Preset}";
@@ -219,6 +220,8 @@ public sealed class ServerEntryViewModel : ObservableRecipient, IRecipient<Favor
         if (!IsExpanded)
             return;
 
+        // Display-only DNS/host lookup. Server pings are permanently disabled (see ServerStatusData remarks);
+        // UpdateMiscData must not be changed to probe/ping the server.
         _ = _cacheData.UpdateMiscData();
         if (_cacheData.Status != ServerStatusCode.Online)
             return;

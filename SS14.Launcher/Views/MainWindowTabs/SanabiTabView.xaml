@@ -213,23 +213,8 @@
                    Text="{loc:Loc tab-sanabi-start-on-login-menu-desc}"
                    Margin="8"/>
 
-        <CheckBox VerticalAlignment="Center"
-                  Margin="4"
-                  IsChecked="{Binding PingServers}"
-                  Content="{loc:Loc tab-sanabi-ping-servers}"/>
-        <TextBlock VerticalAlignment="Center"
-                   TextWrapping="Wrap"
-                   Text="{loc:Loc tab-sanabi-ping-servers-desc}"
-                   Margin="8"/>
-
-        <CheckBox VerticalAlignment="Center"
-                  Margin="4"
-                  IsChecked="{Binding RandomiseServerPingQueryDelay}"
-                  Content="{loc:Loc tab-sanabi-randomise-ping-delay}"/>
-        <TextBlock VerticalAlignment="Center"
-                   TextWrapping="Wrap"
-                   Text="{loc:Loc tab-sanabi-randomise-ping-delay-desc}"
-                   Margin="8"/>
+        <!-- Server-ping options were permanently removed: launcher-side probes to game servers before connecting
+             are a detection vector. See ServerStatusData for the full rationale; do not restore these controls. -->
 
         <CheckBox VerticalAlignment="Center"
                   Margin="4"

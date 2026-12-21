@@ -40,6 +40,12 @@ internal sealed class FakeSocks5Server : IAsyncDisposable
     /// </summary>
     public Func<Stream, Task>? OnTunnel { get; init; }
 
+    /// <summary>
+    ///     When set, success replies use a domain BND.ADDR instead of an IP. Used to verify that domain replies
+    ///         never trigger a local DNS lookup.
+    /// </summary>
+    public string? ReplyBoundDomain { get; init; }
+
     public ConcurrentQueue<string> ConnectTargets { get; } = new();
     public ConcurrentQueue<string> UdpDestinations { get; } = new();
 
@@ -125,7 +131,7 @@ internal sealed class FakeSocks5Server : IAsyncDisposable
             {
                 case 1: // CONNECT
                     ConnectTargets.Enqueue($"{host}:{port}");
-                    await stream.WriteAsync(SuccessReply(IPAddress.Loopback, 0), cancel);
+                    await stream.WriteAsync(BoundReply(IPAddress.Loopback, 0), cancel);
                     if (OnTunnel != null)
                         await OnTunnel(stream);
                     else
@@ -140,7 +146,7 @@ internal sealed class FakeSocks5Server : IAsyncDisposable
 
                     // Reply with the unspecified address, as many real servers do: the client must substitute
                     // the address it's talking to.
-                    await stream.WriteAsync(SuccessReply(IPAddress.Any, ((IPEndPoint)udp.Client.LocalEndPoint!).Port), cancel);
+                    await stream.WriteAsync(BoundReply(IPAddress.Any, ((IPEndPoint)udp.Client.LocalEndPoint!).Port), cancel);
                     await stream.ReadAsync(new byte[1], cancel);
                     break;
 
@@ -231,8 +237,20 @@ internal sealed class FakeSocks5Server : IAsyncDisposable
         }
     }
 
-    private static byte[] SuccessReply(IPAddress address, int port)
+    private byte[] BoundReply(IPAddress address, int port)
     {
+        if (ReplyBoundDomain is { } domain)
+        {
+            var name = Encoding.ASCII.GetBytes(domain);
+            var domainReply = new byte[5 + name.Length + 2];
+            domainReply[0] = 5;
+            domainReply[3] = 3;
+            domainReply[4] = (byte)name.Length;
+            name.CopyTo(domainReply, 5);
+            BinaryPrimitives.WriteUInt16BigEndian(domainReply.AsSpan(5 + name.Length), (ushort)port);
+            return domainReply;
+        }
+
         var reply = new byte[10];
         reply[0] = 5;
         reply[3] = 1;

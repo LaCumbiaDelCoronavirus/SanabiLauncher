@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Threading.Tasks;
 using DynamicData;
 using ReactiveUI;
@@ -107,8 +108,10 @@ public sealed class LoginManager : ReactiveObject
         if (newAccountId.HasValue &&
             _dataManager.GetAccountCVarOrDefault(SanabiAccountCVars.ShouldRegenerateSeed, newAccountId))
         {
+            // The spoofing seed derives the HWID and launcher fingerprint: generate it from the OS CSPRNG,
+            // never System.Random (which is predictable from observable outputs/time-seeded state).
             var ulongBytes = (Span<byte>)stackalloc byte[8];
-            new Random().NextBytes(ulongBytes);
+            RandomNumberGenerator.Fill(ulongBytes);
 
             _dataManager.SetAccountCVar(SanabiAccountCVars.SpoofingSeed, newAccountId.Value, BitConverter.ToInt64(ulongBytes));
             _dataManager.SetAccountCVar(SanabiAccountCVars.ShouldRegenerateSeed, newAccountId.Value, false);
@@ -146,6 +149,22 @@ public sealed class LoginManager : ReactiveObject
             .Connect()
             .Transform((data, guid) => (LoggedInAccount)data)
             .AsObservableCache();
+    }
+
+    /// <summary>
+    ///     Restores the persisted selected account before the UI or any startup HTTP traffic exists.
+    ///     This must happen before startup requests (launcher info, favourites, token checks): otherwise they use
+    ///         the logged-out fingerprint and logged-out proxy profile, leaking a direct connection / the wrong
+    ///         identity before the account's proxy and spoofed fingerprint are applied. Does nothing if there is no
+    ///         valid selected account.
+    /// </summary>
+    public void RestoreSelectedAccount()
+    {
+        if (_dataManager.SelectedLoginId is { } selectedLoginId &&
+            _logins.Lookup(selectedLoginId).HasValue)
+        {
+            SetActiveAccount(_logins.Lookup(selectedLoginId).Value);
+        }
     }
 
     public async Task RefreshAllTokens()
