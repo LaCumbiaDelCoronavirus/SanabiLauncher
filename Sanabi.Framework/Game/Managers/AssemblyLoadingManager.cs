@@ -78,6 +78,9 @@ public static partial class AssemblyLoadingManager
         List<Assembly> combined;
         lock (_loadedModAssembliesLock)
         {
+            if (_loadedModAssemblies.Count == 0)
+                return;
+
             combined = new List<Assembly>(__result);
             foreach (var modAssembly in _loadedModAssemblies)
             {
