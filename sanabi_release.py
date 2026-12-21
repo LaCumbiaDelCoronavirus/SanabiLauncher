@@ -203,7 +203,7 @@ def main() -> int:
             print("\nWARNING: couldn't read allowedVersions. Check it before people update.")
         elif tag not in allowed:
             print(f"\nWARNING: {tag} isn't in allowedVersions ({', '.join(allowed)}).")
-            print("Until it's added to the launcher info paste, this release will call itself out of date.")
+            print("Until it's added to the launcher info JSON (game.klovnstation.org:/var/www/sanabi/launcher-info.json), this release will call itself out of date.")
 
         if args.dry_run:
             print("\nDry run: nothing was changed.")

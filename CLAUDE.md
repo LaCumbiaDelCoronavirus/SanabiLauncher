@@ -319,7 +319,7 @@ A real payload must **not** contain the `//` comments below.
 - Cut a release with `python sanabi_release.py [version]` (`--dry-run` to preview): from a clean, up-to-date
   `master` it replaces the version from `Launcher.props` everywhere, commits it, and pushes `master` and the
   `v<version>` tag together, which starts the Publish Release workflow. It only warns about `allowedVersions`, so
-  add the new value to the launcher info paste yourself, otherwise that release is shown as out-of-date.
+  add the new value to the launcher info JSON yourself (`/var/www/sanabi/launcher-info.json` on the `game.klovnstation.org` server), otherwise that release is shown as out-of-date.
 
 ## 6. CVars (configuration values)
 

@@ -76,7 +76,7 @@ public static class ConfigConstants
     public static readonly TimeSpan RobustManifestCacheTime = TimeSpan.FromMinutes(15);
 
     // TOP 10 DEPENDENCIES
-    public static readonly UrlFallbackSet UrlLauncherInfo = new(["https://pastebin.com/raw/u0JYgB0J"]);
+    public static readonly UrlFallbackSet UrlLauncherInfo = new(["https://game.klovnstation.org/sanabi/launcher-info.json"]);
 
     /// <summary>
     ///     The manifests only name the main CDN, but the fallback one has the same files.
