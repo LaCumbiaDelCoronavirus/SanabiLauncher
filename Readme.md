@@ -1,4 +1,10 @@
+<p align="center">
+  <img src="Assets/readme/sanabi-launcher-logo.png" alt="SanabiLauncher" width="320">
+</p>
+
 SanabiLauncher is a fork of the launcher for SS14.
+
+It is a product of **Sanabi**, a top player of the Sosaka MIC (military-industrial complex): forged in the foundries of the Sosaka war machine, battle-tested on live servers, and shipped with the one rule every MIC contractor lives by: if it can't be quietly patched into the game, it isn't finished yet.
 
 # Installation Guide
 
