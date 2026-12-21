@@ -35,7 +35,7 @@ public static class PatchEntryAttributeManager
                     // Enter logs failures itself, but guard here too so nothing can abort the loop
                     try
                     {
-                        AssemblyLoadingManager.Enter(method, attribute.Async);
+                        AssemblyLoadingManager.Enter(method, async: attribute.Async, engineView: false);
                     }
                     catch (Exception exception)
                     {

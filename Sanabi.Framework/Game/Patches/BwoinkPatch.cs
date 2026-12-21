@@ -40,6 +40,8 @@ public static class BwoinkPatch
         }
 
         _canarySentinel = ahelpType.GetField("KsIntegritySentinel", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)?.GetValue(null);
+        if (_canarySentinel is null)
+            SanabiLogger.LogWarn("BwoinkPatch: KsIntegritySentinel not found; falling back to sender-type filtering so the canary can still run.");
 
         PatchHelpers.PatchMethod(
             receivedBwoink,
@@ -53,7 +55,17 @@ public static class BwoinkPatch
     ///         canary's first line executes.
     /// </summary>
     public static bool IsCanaryCall(object? sender)
-        => _canarySentinel is not null && ReferenceEquals(sender, _canarySentinel);
+    {
+        if (_canarySentinel is not null)
+            return ReferenceEquals(sender, _canarySentinel);
+
+        if (sender is null)
+            return false;
+
+        // Fallback when the content fork lacks the sentinel field: suppress the real BwoinkSystem sender (the
+        // normal admin-help path) while allowing any other caller, such as a canary probe's sentinel object.
+        return sender.GetType().FullName != "Content.Client.Administration.Systems.BwoinkSystem";
+    }
 
     [StackTraceHidden]
     private static bool Prefix(object? sender, object? message)

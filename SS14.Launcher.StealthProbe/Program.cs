@@ -59,7 +59,7 @@ var report = new List<(string Probe, List<string> Leaks)>
     ("P8 Engine enumerators", Probes.EngineEnumerators(reflectionManager)),
     ("A1 Assembly list identity", Probes.AssemblyListIdentity(reflectionManager)),
     ("A2 All-types result type", Probes.AllTypesResultType(reflectionManager)),
-    ("A3 GetTypes array type", Probes.GetTypesArrayType()),
+    ("A3 GetTypes array type", Probes.GetTypesArrayType(sanabiAssembly)),
     ("B1 Enumerator consistency", Probes.EnumeratorConsistency(reflectionManager, typeof(object))),
     ("C1 Direct lookup", Probes.DirectLookup(sanabiType)),
     ("D1 Timing depth scaling", Probes.TimingDepthScaling()),
@@ -82,16 +82,18 @@ if (!expectVisible)
 
     report.Add(("F1 Command filter", Probes.CommandFilterBehavior()));
     report.Add(("F2 Bwoink canary", Probes.BwoinkCanaryBehavior()));
+    report.Add(("H1 Hidden exception provenance", Probes.HiddenExceptionProvenance()));
 
     // Exercise the user-data overlay and G1-G5/H1 semantics in a real hooked process.
+    Sanabi.Framework.Data.SanabiConfig.ProcessConfig.RunUserDataPatch = true;
     UserDataPatch.Patch();
-    var userDataTemp = Path.Combine(Path.GetTempPath(), ".sanabi_probe_userdata_" + Guid.NewGuid().ToString("N"));
+    var userDataTemp = Path.Combine(Path.GetTempPath(), ".probe_userdata_" + Guid.NewGuid().ToString("N"));
     Directory.CreateDirectory(userDataTemp);
     try
     {
         var resourceManager = new ResourceManager();
         resourceManager.Initialize(userDataTemp, hideRootDir: true);
-        report.Add(("G/H UserData semantics", Probes.UserDataSemantics(resourceManager)));
+        report.Add(("G/H UserData semantics", Probes.UserDataSemantics(resourceManager, userDataTemp)));
     }
     finally
     {

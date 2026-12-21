@@ -28,8 +28,8 @@ public static partial class AssemblyLoadingManager
 
     // Detached mod-loading: we replicate the one load-bearing step of the engine's BaseModLoader.InitMod
     // (IReflectionManager.LoadAssemblies, for type discovery) and drive the GameShared lifecycle ourselves,
-    // WITHOUT adding a ModInfo to the engine's Mods list. That way our mods never appear in
-    // BaseModLoader.LoadedModules in the first place — no after-the-fact scrubbing needed.
+    // WITHOUT adding a ModInfo to the engine's Mods list. Detached mod assemblies are exposed through the
+    // LoadedModules/GetAssembly/IsContentAssembly overlays below so content sees them as ordinary loaded modules.
     private static MethodInfo _loadAssembliesMethod = default!;      // IReflectionManager.LoadAssemblies(IEnumerable<Assembly>)
     private static FieldInfo _modLoaderReflectionManagerField = default!; // BaseModLoader.ReflectionManager
     private static FieldInfo _modLoaderDependenciesField = default!;      // BaseModLoader._dependencies
@@ -53,52 +53,68 @@ public static partial class AssemblyLoadingManager
     private static readonly List<Assembly> _loadedModAssemblies = [];
 
     private static readonly object _loadedModAssembliesLock = new();
-    private static Assembly[]? _loadedModulesOverlayCache;
 
     /// <summary>
-    ///     Adds a detached mod assembly to the list returned by the loaded-modules overlay.
+    ///     Adds a detached mod assembly to the list returned by the loaded-modules overlay and exempts it from
+    ///         name-based hiding (a harmless mod named e.g. "SanabiMod" must stay a visible loaded module).
     /// </summary>
     public static void RegisterLoadedModAssembly(Assembly assembly)
     {
+        AssemblyHidingManager.ExemptAssemblyFromHiding(assembly);
         lock (_loadedModAssembliesLock)
         {
             if (!_loadedModAssemblies.Contains(assembly))
                 _loadedModAssemblies.Add(assembly);
-
-            _loadedModulesOverlayCache = null;
         }
     }
 
+    /// <summary>
+    ///     Returns a fresh array combining the engine's loaded modules with our detached mod assemblies. No
+    ///         cache: the engine's own module list can change later, and callers must not mutate shared state.
+    /// </summary>
+    [StackTraceHidden]
     private static void LoadedModulesPostfix(ref IEnumerable<Assembly> __result)
     {
+        List<Assembly> combined;
         lock (_loadedModAssembliesLock)
         {
-            if (_loadedModAssemblies.Count == 0)
-                return;
-
-            if (_loadedModulesOverlayCache is null)
+            combined = new List<Assembly>(__result);
+            foreach (var modAssembly in _loadedModAssemblies)
             {
-                var combined = new List<Assembly>(__result);
-                foreach (var modAssembly in _loadedModAssemblies)
-                {
-                    if (!combined.Contains(modAssembly))
-                        combined.Add(modAssembly);
-                }
-
-                _loadedModulesOverlayCache = combined.ToArray();
+                if (!combined.Contains(modAssembly))
+                    combined.Add(modAssembly);
             }
-
-            __result = _loadedModulesOverlayCache;
         }
+
+        __result = combined.ToArray();
     }
 
+    [StackTraceHidden]
     private static void IsContentAssemblyPostfix(ref bool __result, Assembly typeAssembly)
     {
-        if (__result)
+        if (__result || typeAssembly is null)
             return;
 
         lock (_loadedModAssembliesLock)
             __result = _loadedModAssemblies.Contains(typeAssembly);
+    }
+
+    [StackTraceHidden]
+    private static bool GetAssemblyPrefix(ref Assembly __result, string name)
+    {
+        lock (_loadedModAssembliesLock)
+        {
+            foreach (var modAssembly in _loadedModAssemblies)
+            {
+                if (modAssembly.GetName().Name == name)
+                {
+                    __result = modAssembly;
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     /// <summary>
@@ -179,6 +195,11 @@ public static partial class AssemblyLoadingManager
             "IsContentAssembly",
             IsContentAssemblyPostfix,
             HarmonyPatchType.Postfix);
+        PatchHelpers.PatchMethod(
+            baseModLoader,
+            "GetAssembly",
+            GetAssemblyPrefix,
+            HarmonyPatchType.Prefix);
 
         // Drive our detached GameShared entry points through the engine's own run-level broadcasts, so they get
         // engine-identical PreInit/Init/PostInit/Update/Shutdown timing without ever being in the engine Mods list.

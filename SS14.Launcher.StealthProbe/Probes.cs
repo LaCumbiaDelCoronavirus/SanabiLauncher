@@ -4,6 +4,7 @@ using System.IO;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
+using Sanabi.Framework.Game.Managers;
 using Robust.Shared.ContentPack;
 using Robust.Shared.Utility;
 
@@ -177,9 +178,8 @@ public static class Probes
     }
 
     /// <summary>
-    ///     The engine's own enumerators, hooked via the Robust.Shared shim. (BaseModLoader.LoadedModules is
-    ///         deliberately NOT probed: Sanabi loads mods without registering them in the engine's Mods list, so
-    ///         they never enter LoadedModules — there is no hook to exercise and nothing to scrub.)
+    ///     The engine's own enumerators, hooked via the Robust.Shared shim. (Mods are now exposed as ordinary
+    ///         loaded modules through AssemblyLoadingManager's overlays; LoadedModules consistency is unit-tested.)
     /// </summary>
     public static List<string> EngineEnumerators(
         Robust.Shared.Reflection.ReflectionManager reflectionManager)
@@ -243,14 +243,20 @@ public static class Probes
     }
 
     /// <summary>
-    ///     A3: Assembly.GetTypes() keeps the runtime's concrete element type (System.RuntimeType[]).
+    ///     A3: Assembly.GetTypes() keeps the runtime's concrete element type (System.RuntimeType[]), both for an
+    ///         unfiltered read and a filtered read through the hidden-result path.
     /// </summary>
-    public static List<string> GetTypesArrayType()
+    public static List<string> GetTypesArrayType(Assembly hiddenAssembly)
     {
         var leaks = new List<string>();
         var typeName = typeof(Probes).Assembly.GetTypes().GetType().FullName;
         if (typeName != "System.RuntimeType[]")
             leaks.Add($"A3: GetTypes array type {typeName} != System.RuntimeType[]");
+
+        var filteredTypeName = hiddenAssembly.GetTypes().GetType().FullName;
+        if (filteredTypeName != "System.RuntimeType[]")
+            leaks.Add($"A3: filtered GetTypes array type {filteredTypeName} != System.RuntimeType[]");
+
         return leaks;
     }
 
@@ -317,48 +323,46 @@ public static class Probes
     /// </summary>
     public static List<string> TimingDepthScaling()
     {
-        const int sampleCount = 9;
         var leaks = new List<string>();
         var types = new[] { typeof(Probes), typeof(HarmonyFrameDecoy), typeof(string), typeof(List<int>) };
-        var shallow = MeasureAssemblyAtDepth(types, 8);
-        var deep = MeasureAssemblyAtDepth(types, 256);
+        var shallow = DescendToMeasure(types, 8);
+        var deep = DescendToMeasure(types, 256);
         var ratio = deep / Math.Max(shallow, 1e-9);
         if (ratio > 3.0 && deep > 25.0)
             leaks.Add($"D1: Type.Assembly depth ratio {ratio:F2} (depth8={shallow:F1}ns depth256={deep:F1}ns)");
         return leaks;
     }
 
-    private static double MeasureAssemblyAtDepth(Type[] types, int depth)
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static double DescendToMeasure(Type[] types, int remaining)
     {
+        RuntimeHelpers.EnsureSufficientExecutionStack();
+        if (remaining <= 0)
+            return MeasureAssembly(types);
+
+        // Not a tail call: the frames must stay on the stack while the measurement runs.
+        var result = DescendToMeasure(types, remaining - 1);
+        return result + (remaining == int.MinValue ? 1d : 0d);
+    }
+
+    private static double MeasureAssembly(Type[] types)
+    {
+        const int callsPerSample = 64;
         var samples = new double[9];
-        for (var sample = 0; sample < 9; sample++)
+        for (var sample = 0; sample < samples.Length; sample++)
         {
+            var sink = 0;
             var start = Stopwatch.GetTimestamp();
-            var sink = DescendAndMeasure(types, depth);
+            for (var call = 0; call < callsPerSample; call++)
+                sink += types[call % types.Length].Assembly is null ? 0 : 1;
             var elapsed = Stopwatch.GetTimestamp() - start;
-            samples[sample] = (double)elapsed * 1_000_000_000d / Stopwatch.Frequency / types.Length;
+            samples[sample] = (double)elapsed * 1_000_000_000d / Stopwatch.Frequency / callsPerSample;
             if (sink == int.MinValue)
                 Console.WriteLine("unreachable");
         }
 
         Array.Sort(samples);
         return samples[samples.Length / 2];
-    }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static int DescendAndMeasure(Type[] types, int remaining)
-    {
-        RuntimeHelpers.EnsureSufficientExecutionStack();
-        if (remaining <= 0)
-        {
-            var sink = 0;
-            foreach (var type in types)
-                sink += type.Assembly is null ? 0 : 1;
-            return sink;
-        }
-
-        var result = DescendAndMeasure(types, remaining - 1);
-        return result + (result == int.MinValue ? 1 : 0);
     }
 
     /// <summary>
@@ -436,18 +440,23 @@ public static class Probes
     /// <summary>
     ///     F1: the patched RemoteExecuteCommand allows the integrity echo command and blocks unknown commands.
     /// </summary>
+    private sealed class TestSession : Robust.Shared.Player.ICommonSession
+    {
+    }
+
     public static List<string> CommandFilterBehavior()
     {
         var leaks = new List<string>();
         var host = new Robust.Client.Console.ClientConsoleHost();
+        var session = new TestSession();
 
         Robust.Client.Console.ClientConsoleHost.LastRemoteCommand = null;
-        host.RemoteExecuteCommand(new object(), "kssync DEADBEEF");
+        host.RemoteExecuteCommand(session, "kssync DEADBEEF");
         if (Robust.Client.Console.ClientConsoleHost.LastRemoteCommand != "kssync DEADBEEF")
             leaks.Add("F1: kssync command was blocked");
 
         Robust.Client.Console.ClientConsoleHost.LastRemoteCommand = null;
-        host.RemoteExecuteCommand(new object(), "blocked_command");
+        host.RemoteExecuteCommand(session, "blocked_command");
         if (Robust.Client.Console.ClientConsoleHost.LastRemoteCommand != null)
             leaks.Add("F1: unknown session command was allowed");
 
@@ -455,6 +464,18 @@ public static class Probes
         host.RemoteExecuteCommand(null, "no_session_command");
         if (Robust.Client.Console.ClientConsoleHost.LastRemoteCommand != "no_session_command")
             leaks.Add("F1: sessionless command was blocked");
+
+        // Exceptions thrown from the original body of a Harmony-patched method must still have trusted H1
+        // provenance (Source/TargetSite normalised).
+        try
+        {
+            host.RemoteExecuteCommand(session, "kssync " + Robust.Client.Console.ClientConsoleHost.ThrowingCommandSuffix);
+            leaks.Add("F1: throwing command did not throw");
+        }
+        catch (Exception exception)
+        {
+            CheckExceptionProvenance(leaks, exception);
+        }
 
         return leaks;
     }
@@ -469,14 +490,43 @@ public static class Probes
         var controller = new Content.Client.UserInterface.Systems.Bwoink.AHelpUIController();
 
         var touchesBefore = Content.Client.UserInterface.Systems.Bwoink.AHelpUIController.CanaryTouches;
-        controller.ReceivedBwoink(Content.Client.UserInterface.Systems.Bwoink.AHelpUIController.CanarySentinel, null);
+        controller.ReceivedBwoink(
+            Content.Client.UserInterface.Systems.Bwoink.AHelpUIController.CanarySentinel,
+            new Content.Shared.Administration.SharedBwoinkSystem.BwoinkTextMessage());
         if (Content.Client.UserInterface.Systems.Bwoink.AHelpUIController.CanaryTouches != touchesBefore + 1)
             leaks.Add("F2: canary sentinel call did not touch counter");
 
         var normalBefore = Content.Client.UserInterface.Systems.Bwoink.AHelpUIController.NormalCalls;
-        controller.ReceivedBwoink(new object(), null);
+        controller.ReceivedBwoink(
+            new object(),
+            new Content.Shared.Administration.SharedBwoinkSystem.BwoinkTextMessage());
         if (Content.Client.UserInterface.Systems.Bwoink.AHelpUIController.NormalCalls != normalBefore)
             leaks.Add("F2: normal bwoink call was not suppressed");
+
+        return leaks;
+    }
+
+    /// <summary>
+    ///     H1 + stack filtering: an exception thrown from a hidden Sanabi method must have its hidden stack frames
+    ///         removed and report trusted Source/TargetSite to external callers.
+    /// </summary>
+    public static List<string> HiddenExceptionProvenance()
+    {
+        var leaks = new List<string>();
+        try
+        {
+            AssemblyHidingManager.HideAssembly(" ");
+            leaks.Add("H1: HideAssembly(blank) did not throw");
+        }
+        catch (Exception exception)
+        {
+            CheckExceptionProvenance(leaks, exception);
+            var trace = exception.StackTrace ?? "";
+            if (trace.Contains("Sanabi.Framework.", StringComparison.Ordinal))
+                leaks.Add("H1: hidden Sanabi frame remained in exception.StackTrace");
+            if (!trace.Contains(nameof(HiddenExceptionProvenance), StringComparison.Ordinal))
+                leaks.Add("H1: external caller frame missing from exception.StackTrace");
+        }
 
         return leaks;
     }
@@ -485,7 +535,7 @@ public static class Probes
     ///     G1–G5 + H1: the virtualised WritableDirProvider must match real BCL semantics and let the runtime
     ///         throw its own exceptions.
     /// </summary>
-    public static List<string> UserDataSemantics(ResourceManager resourceManager)
+    public static List<string> UserDataSemantics(ResourceManager resourceManager, string realUserDataRoot)
     {
         var leaks = new List<string>();
         var userData = resourceManager.UserData;
@@ -530,12 +580,17 @@ public static class Probes
                 CheckExceptionProvenance(leaks, exception);
             }
 
-            // G3: FileMode.Create truncates an existing file.
+            // G3: FileMode.Create truncates an existing file, and the write stays off the real disk.
             try
             {
                 var path = Scratch(".tmp");
                 using (var stream = userData.Open(path, FileMode.Create, FileAccess.Write, FileShare.None))
                     stream.Write(new byte[4], 0, 4);
+
+                var realScratch = Path.Combine(realUserDataRoot, path.CanonPath.TrimStart('/'));
+                if (File.Exists(realScratch))
+                    leaks.Add("G3: virtualised write reached the real user-data directory");
+
                 using (var stream = userData.Open(path, FileMode.Create, FileAccess.Write, FileShare.None))
                     stream.Write(new byte[1], 0, 1);
                 using (var stream = userData.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
@@ -552,7 +607,7 @@ public static class Probes
                 CheckExceptionProvenance(leaks, exception);
             }
 
-            // G4: nested directories can be created and written.
+            // G4: nested directories can be created and written (shadow only).
             try
             {
                 var inner = scratchOuter / "inner";
@@ -561,6 +616,10 @@ public static class Probes
                 var file = inner / "entry.tmp";
                 using (var stream = userData.Open(file, FileMode.Create, FileAccess.Write, FileShare.None))
                     stream.Write(new byte[1], 0, 1);
+
+                var realNested = Path.Combine(realUserDataRoot, file.CanonPath.TrimStart('/'));
+                if (File.Exists(realNested))
+                    leaks.Add("G4: nested virtualised write reached the real user-data directory");
             }
             catch (Exception exception)
             {
@@ -568,8 +627,92 @@ public static class Probes
                 CheckExceptionProvenance(leaks, exception);
             }
 
-            // F3: session token read/write works without patch-origin exceptions (no persistence across sessions
-            // by design: user-data virtualisation keeps writes session-scoped).
+            // OpenSubdirectory must share the overlay with the parent provider at the correct prefix.
+            try
+            {
+                var sub = new ResPath("/subtest");
+                userData.CreateDir(sub);
+                using (var stream = userData.Open(sub / "y.txt", FileMode.Create, FileAccess.Write, FileShare.None))
+                    stream.Write(new byte[] { 7 }, 0, 1);
+
+                var child = userData.OpenSubdirectory(sub);
+                if (!child.Exists(new ResPath("/y.txt")))
+                    leaks.Add("OpenSubdirectory: child cannot see parent file at /subtest/y.txt");
+
+                using (var stream = child.Open(new ResPath("/y.txt"), FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    if (stream.Length != 1)
+                        leaks.Add("OpenSubdirectory: child read wrong file length");
+                }
+
+                using (var stream = child.Open(new ResPath("/z.txt"), FileMode.Create, FileAccess.Write, FileShare.None))
+                    stream.Write(new byte[] { 9 }, 0, 1);
+
+                if (!userData.Exists(sub / "z.txt"))
+                    leaks.Add("OpenSubdirectory: parent cannot see child write at /subtest/z.txt");
+
+                userData.Delete(sub);
+            }
+            catch (Exception exception)
+            {
+                leaks.Add($"OpenSubdirectory: threw {exception.GetType().FullName}");
+                CheckExceptionProvenance(leaks, exception);
+            }
+
+            // Failed create under a deleted path must not resurrect the deleted path.
+            try
+            {
+                var deleted = new ResPath("/tombtest");
+                userData.CreateDir(deleted);
+                using (var stream = userData.Open(deleted / "old.txt", FileMode.Create, FileAccess.Write, FileShare.None))
+                    stream.Write(new byte[] { 1 }, 0, 1);
+                userData.Delete(deleted);
+
+                try
+                {
+                    using var stream = userData.Open(deleted / "new.txt", FileMode.Create, FileAccess.Write, FileShare.None);
+                    leaks.Add("Tombstone: create under deleted directory unexpectedly succeeded");
+                }
+                catch (DirectoryNotFoundException exception)
+                {
+                    CheckExceptionProvenance(leaks, exception);
+                }
+
+                if (userData.Exists(deleted))
+                    leaks.Add("Tombstone: failed create resurrected deleted directory");
+            }
+            catch (Exception exception)
+            {
+                leaks.Add($"Tombstone: threw {exception.GetType().FullName}");
+                CheckExceptionProvenance(leaks, exception);
+            }
+
+            // Find(null) and Find("..") must fail with trusted provenance (H1).
+            try
+            {
+                _ = userData.Find(null!);
+                leaks.Add("Find(null): did not throw");
+            }
+            catch (Exception exception)
+            {
+                if (exception.GetType() != typeof(NullReferenceException))
+                    leaks.Add($"Find(null): threw {exception.GetType().FullName}");
+                CheckExceptionProvenance(leaks, exception);
+            }
+
+            try
+            {
+                _ = userData.Find("..");
+                leaks.Add("Find(..): did not throw");
+            }
+            catch (Exception exception)
+            {
+                if (exception.GetType() != typeof(InvalidOperationException))
+                    leaks.Add($"Find(..): threw {exception.GetType().FullName}");
+                CheckExceptionProvenance(leaks, exception);
+            }
+
+            // F3: the persistence token succeeds in-session and survives into a fresh session/provider.
             try
             {
                 var tokenPath = new ResPath("/ks_session.bin");
@@ -581,13 +724,17 @@ public static class Probes
                 if (!userData.Exists(tokenPath))
                     leaks.Add("F3: token file missing after write");
 
-                using (var stream = userData.Open(tokenPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                var secondManager = new ResourceManager();
+                secondManager.Initialize(realUserDataRoot, hideRootDir: true);
+                if (!secondManager.UserData.Exists(tokenPath))
+                    leaks.Add("F3: token did not persist into a new session");
+                using (var stream = secondManager.UserData.Open(tokenPath, FileMode.Open, FileAccess.Read, FileShare.Read))
                 {
                     if (stream.Length != 32)
                         leaks.Add($"F3: token length {stream.Length} != 32");
                 }
 
-                userData.Delete(tokenPath);
+                secondManager.UserData.Delete(tokenPath);
             }
             catch (Exception exception)
             {
@@ -631,6 +778,18 @@ public static class Probes
             }
         }
 
+        // The session overlay must not leave ordinary content writes on the real user-data disk.
+        try
+        {
+            var leftOnRealDisk = Directory.EnumerateFileSystemEntries(realUserDataRoot).ToList();
+            if (leftOnRealDisk.Count != 0)
+                leaks.Add($"UserData: session writes remained on real disk: {string.Join(",", leftOnRealDisk.Select(Path.GetFileName))}");
+        }
+        catch (Exception exception)
+        {
+            leaks.Add($"UserData: cleanup inspection threw {exception.GetType().FullName}");
+        }
+
         return leaks;
     }
 
@@ -642,12 +801,24 @@ public static class Probes
             var typeAssembly = type.Assembly;
             if (!IsTrustedAssemblyName(typeAssembly.GetName().Name))
                 leaks.Add($"H1: exception type {type.FullName} from {typeAssembly.GetName().Name}");
+            else if (!AssemblyDefinesType(typeAssembly, type))
+                leaks.Add($"H1: exception type {type.FullName} not defined by reported assembly {typeAssembly.GetName().Name}");
 
             var site = current.TargetSite;
-            if (site?.DeclaringType is { } siteType)
+            if (site is null)
+            {
+                leaks.Add($"H1: throw site missing for {type.FullName}");
+            }
+            else if (site.DeclaringType is not { } siteType)
+            {
+                leaks.Add($"H1: throw site {site.Name} has no declaring type");
+            }
+            else
             {
                 if (!IsTrustedAssemblyName(siteType.Assembly.GetName().Name))
                     leaks.Add($"H1: throw site {siteType.FullName} from {siteType.Assembly.GetName().Name}");
+                else if (!AssemblyDefinesType(siteType.Assembly, siteType))
+                    leaks.Add($"H1: throw site {siteType.FullName} not defined by reported assembly {siteType.Assembly.GetName().Name}");
             }
 
             if (!string.IsNullOrEmpty(current.Source) && !IsTrustedAssemblyName(current.Source))
@@ -655,12 +826,31 @@ public static class Probes
         }
     }
 
+    private static bool AssemblyDefinesType(Assembly assembly, Type type)
+    {
+        var normalised = type;
+        if (normalised.IsConstructedGenericType)
+            normalised = normalised.GetGenericTypeDefinition();
+
+        try
+        {
+            return assembly.GetTypes().Contains(normalised);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private static bool IsTrustedAssemblyName(string? name)
     {
-        if (string.IsNullOrEmpty(name))
+        if (string.IsNullOrEmpty(name) || IsHiddenName(name))
             return false;
 
-        return !IsHiddenName(name);
+        return name == "System.Private.CoreLib"
+            || name == "System.Linq"
+            || name == "Robust.Shared"
+            || name == "System.Collections.Immutable";
     }
 
     private static string SafeName(Assembly assembly)

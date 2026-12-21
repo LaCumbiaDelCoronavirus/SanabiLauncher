@@ -356,6 +356,7 @@ public sealed class AssemblyHidingManagerTest
         Assert.Multiple(() =>
         {
             Assert.That(InvokeStackLineMentionsHidden("   at System.Text.Json.JsonSerializer.Foo()"), Is.True);
+            Assert.That(InvokeStackLineMentionsHidden("   at System.Text.Json.JsonSerializer.SomeInterface.Bar()"), Is.True);
             Assert.That(InvokeStackLineMentionsHidden("   at " + HarmonyDynamicAssemblyName + ".Bar()"), Is.True);
             Assert.That(InvokeStackLineMentionsHidden("   at Robust.Client.Baz()"), Is.False);
             Assert.That(InvokeStackLineMentionsHidden("   at Content.KsIntegrityBaitFrameProbe.ColorHarmonyStep()"), Is.False);
@@ -378,6 +379,48 @@ public sealed class AssemblyHidingManagerTest
         Hide(TestAssemblyName, exact: true);
 
         Assert.That(CheckCallsite(), Is.True);
+    }
+
+    [Test]
+    public void IsCallsiteThroughHiddenAssembly_FindsHiddenFrameDeepInStack()
+    {
+        Hide(TestAssemblyName, exact: true);
+
+        Assert.That(CheckCallsiteDeep(64), Is.True);
+    }
+
+    private static bool CheckCallsiteDeep(int remaining)
+    {
+        if (remaining <= 0)
+            return AssemblyHidingManager.IsCallsiteThroughHiddenAssembly();
+
+        var result = CheckCallsiteDeep(remaining - 1);
+        if (!result)
+            return false;
+
+        return remaining >= 0;
+    }
+
+    [Test]
+    public void ExemptAssemblyFromHiding_StaysVisibleDespiteNameMatch()
+    {
+        Hide("Sanabi", exact: false);
+        var assembly = System.Reflection.Emit.AssemblyBuilder.DefineDynamicAssembly(
+            new AssemblyName("SanabiTestMod"), System.Reflection.Emit.AssemblyBuilderAccess.Run);
+
+        Assert.That(AssemblyHidingManager.ShouldHideAssembly("SanabiTestMod"), Is.True, "precondition");
+
+        AssemblyHidingManager.ExemptAssemblyFromHiding(assembly);
+        try
+        {
+            Assert.That(AssemblyHidingManager.ShouldHideAssembly("SanabiTestMod"), Is.False);
+        }
+        finally
+        {
+            AssemblyHidingManager.UnexemptAssemblyFromHiding(assembly);
+        }
+
+        Assert.That(AssemblyHidingManager.ShouldHideAssembly("SanabiTestMod"), Is.True);
     }
 
     [Test]

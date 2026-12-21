@@ -7,17 +7,39 @@ using System.Text;
 // could not, with no real engine present). They carry no behaviour of their own beyond simple engine-like
 // semantics: they expose lists the harness fills and the getters/methods the hooks are applied to.
 
+namespace Robust.Shared.Player
+{
+    /// <summary>Minimal stub of the engine's player-session interface for command-host signatures.</summary>
+    public interface ICommonSession
+    {
+    }
+}
+
 namespace Robust.Client.Console
 {
     /// <summary>Stub of the client console host for the RCE-tripwire behavioural probe (F1).</summary>
     public class ClientConsoleHost
     {
         public static string? LastRemoteCommand;
+        public const string ThrowingCommandSuffix = "__throw__";
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        public void RemoteExecuteCommand(object? session, string command)
+        public void RemoteExecuteCommand(Robust.Shared.Player.ICommonSession? session, string command)
         {
+            if (command.EndsWith(ThrowingCommandSuffix, StringComparison.Ordinal))
+                throw new InvalidOperationException("simulated throw from a Harmony-patched original body");
+
             LastRemoteCommand = command;
+        }
+    }
+}
+
+namespace Content.Shared.Administration
+{
+    public static class SharedBwoinkSystem
+    {
+        public sealed class BwoinkTextMessage
+        {
         }
     }
 }
@@ -34,7 +56,7 @@ namespace Content.Client.UserInterface.Systems.Bwoink
         public static int NormalCalls;
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        public void ReceivedBwoink(object? sender, object? message)
+        public void ReceivedBwoink(object? sender, Content.Shared.Administration.SharedBwoinkSystem.BwoinkTextMessage message)
         {
             if (ReferenceEquals(sender, KsIntegritySentinel))
             {
@@ -123,7 +145,7 @@ namespace Robust.Shared.Utility
     /// <summary>
     ///     Minimal stub of the engine's <c>ResPath</c> used by the user-data harness tests.
     /// </summary>
-    public sealed class ResPath
+    public readonly struct ResPath
     {
         public string CanonPath { get; }
 

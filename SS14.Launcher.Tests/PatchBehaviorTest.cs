@@ -42,4 +42,16 @@ public sealed class PatchBehaviorTest
             BwoinkPatch.SetCanarySentinel(null);
         }
     }
+
+    [Test]
+    public void Bwoink_MissingSentinelFallsBackToSenderTypeFiltering()
+    {
+        BwoinkPatch.SetCanarySentinel(null);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(BwoinkPatch.IsCanaryCall(new object()), Is.True);
+            Assert.That(BwoinkPatch.IsCanaryCall(null), Is.False);
+        });
+    }
 }

@@ -23,11 +23,14 @@ namespace Sanabi.Framework.Game.Patches;
 /// </summary>
 public static class UserDataPatch
 {
-    private sealed class ProviderContext(OverlayState state, string providerRootFull)
+    private sealed class ProviderContext(OverlayState state, string providerRootFull, bool hideRootDir)
     {
         public readonly OverlayState State = state;
         public readonly string ProviderRootFull = providerRootFull;
+        public readonly bool HideRootDir = hideRootDir;
     }
+
+    private const string PersistentTokenRelativePath = "ks_session.bin";
 
     /// <summary>
     ///     Dir providers which should use the overlay file system instead of original code.
@@ -42,7 +45,6 @@ public static class UserDataPatch
     // Resolved in Patch(), after the Enabled check
     private static Type WdpType = null!;
     private static MethodInfo WdpGetFullPath = null!;
-    private static MethodInfo WdpFindMethod = null!;
 
     private static PropertyInfo ResManUserData = null!;
 
@@ -56,7 +58,7 @@ public static class UserDataPatch
         if (!ReflectionManager.TryGetTypeByQualifiedName("Robust.Shared.ContentPack.WritableDirProvider", out var wdpType) ||
             !ReflectionManager.TryGetTypeByQualifiedName("Robust.Shared.ContentPack.ResourceManager", out var resMan) ||
             PatchHelpers.GetMethod(wdpType, "GetFullPath") is not { } wdpGetFullPath ||
-            PatchHelpers.GetMethod(wdpType, "Find") is not { } wdpFindMethod ||
+            PatchHelpers.GetMethod(wdpType, "Find") is null ||
             resMan.GetProperty("UserData") is not { } resManUserData)
         {
             SanabiLogger.LogWarn("UserDataPatch: couldn't resolve engine types/members, skipping patch!");
@@ -65,7 +67,6 @@ public static class UserDataPatch
 
         WdpType = wdpType;
         WdpGetFullPath = wdpGetFullPath;
-        WdpFindMethod = wdpFindMethod;
         ResManUserData = resManUserData;
 
         var resourceManagerInitialize = PatchHelpers.ResolveMethod(
@@ -91,7 +92,7 @@ public static class UserDataPatch
     }
 
     [StackTraceHidden]
-    private static void ResManInitializePostfix(ref dynamic __instance, ref string? userData /* param */)
+    private static void ResManInitializePostfix(ref dynamic __instance, ref string? userData /* param */, bool hideRootDir)
     {
         // if userdata is already null for irrelevant reasons, let it do its own thing
         if (userData == null)
@@ -105,11 +106,11 @@ public static class UserDataPatch
 
         // WritableDirProvider(DirectoryInfo rootDir, bool hideRootDir). Keep the real engine type: content's
         // UserDataIsDiskBacked gate checks the provider's runtime type name.
-        var wdp = Activator.CreateInstance(WdpType, [new DirectoryInfo(userDataDirectory), true])!;
+        var wdp = Activator.CreateInstance(WdpType, [new DirectoryInfo(userDataDirectory), hideRootDir])!;
 
         var normalizedRoot = NormalizeDir(userDataDirectory);
         var state = new OverlayState(normalizedRoot);
-        var context = new ProviderContext(state, normalizedRoot);
+        var context = new ProviderContext(state, normalizedRoot, hideRootDir);
         StealthedDirProviders[wdp] = context;
 
         ResManUserData.SetValue(__instance, wdp);
@@ -127,7 +128,8 @@ public static class UserDataPatch
     private static string ToRelative(ProviderContext context, object wdp, object path)
     {
         var fullPath = GetFullPath(wdp, path);
-        var relative = Path.GetRelativePath(context.ProviderRootFull, fullPath);
+        // Always relative to the session-wide overlay root, including for OpenSubdirectory child providers.
+        var relative = Path.GetRelativePath(context.State.RealRoot, fullPath);
         return relative == "." ? "" : relative;
     }
 
@@ -174,8 +176,11 @@ public static class UserDataPatch
         if (!TryGetContext(__instance, out var context))
             return true;
 
+        if (pattern is null)
+            ThrowEngineNullReferenceFromGetFullPath(context.State.RealRoot);
+
         if (pattern.Contains(".."))
-            ThrowEngineInvalidPattern(context.State.RealRoot, pattern, recursive);
+            ThrowTrustedInvalidPatternException();
 
         var (files, directories) = context.State.Find(GetProviderRelative(context), pattern, recursive);
 
@@ -189,17 +194,28 @@ public static class UserDataPatch
     }
 
     /// <summary>
-    ///     Produces the engine's own <see cref="InvalidOperationException"/> for an invalid pattern without
-    ///         letting real-disk enumeration run: call the original Find on an unstealthed dummy provider, unwrap
-    ///         its runtime exception, and rethrow it preserving the engine's provenance (H1).
+    ///     Produces a trusted <see cref="InvalidOperationException"/> for an invalid pattern without running the
+    ///         Harmony-patched engine Find (whose original body would report Source=0Harmony). System.Linq is a
+    ///         trusted engine anchor and throws InvalidOperationException for an empty sequence.
     /// </summary>
     [StackTraceHidden]
-    private static void ThrowEngineInvalidPattern(string realRoot, string pattern, bool recursive)
+    private static void ThrowTrustedInvalidPatternException()
+    {
+        _ = Enumerable.First(Array.Empty<object>());
+    }
+
+    /// <summary>
+    ///     Produces a NullReferenceException with engine provenance for Find(null), matching the real provider's
+    ///         behaviour without dereferencing null in patch code (H1). The engine's unpatched GetFullPath derefs
+    ///         its ResPath argument; unwrap and rethrow its NRE preserving Source/TargetSite.
+    /// </summary>
+    [StackTraceHidden]
+    private static void ThrowEngineNullReferenceFromGetFullPath(string realRoot)
     {
         var dummy = Activator.CreateInstance(WdpType, [new DirectoryInfo(realRoot), true])!;
         try
         {
-            WdpFindMethod.Invoke(dummy, [pattern, recursive]);
+            WdpGetFullPath.Invoke(dummy, [null!]);
         }
         catch (TargetInvocationException exception) when (exception.InnerException is { } inner)
         {
@@ -259,8 +275,8 @@ public static class UserDataPatch
 
         var diskPath = GetFullPath(__instance, path);
         var normalizedSubRoot = NormalizeDir(diskPath);
-        var wdp = Activator.CreateInstance(WdpType, [new DirectoryInfo(diskPath), true])!;
-        StealthedDirProviders[wdp] = new ProviderContext(context.State, normalizedSubRoot);
+        var wdp = Activator.CreateInstance(WdpType, [new DirectoryInfo(diskPath), context.HideRootDir])!;
+        StealthedDirProviders[wdp] = new ProviderContext(context.State, normalizedSubRoot, context.HideRootDir);
 
         __result = wdp;
         return false;
@@ -293,10 +309,16 @@ public static class UserDataPatch
         private readonly HashSet<string> _tombstones = new(StringComparer.Ordinal);
         private readonly object _gate = new();
 
+        private const string ShadowRootPrefix = ".udata_";
+        private const string MissingFilePrefix = "missing_";
+
+        private static bool IsPersistentPath(string relative)
+            => string.Equals(relative, PersistentTokenRelativePath, StringComparison.Ordinal);
+
         public OverlayState(string realRoot)
         {
             RealRoot = NormalizeDir(realRoot);
-            ShadowRoot = Path.Combine(Path.GetTempPath(), ".sanabi_userdata_" + Guid.NewGuid().ToString("N"));
+            ShadowRoot = Path.Combine(Path.GetTempPath(), ShadowRootPrefix + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(ShadowRoot);
             RegisterShadowRoot(ShadowRoot);
         }
@@ -310,6 +332,29 @@ public static class UserDataPatch
                     return;
 
                 _cleanupRegistered = true;
+
+                // Best-effort cleanup of stale shadow roots left behind by an unclean exit. Only old directories
+                // are touched so a concurrently running game process's session is never removed.
+                try
+                {
+                    foreach (var stale in Directory.EnumerateDirectories(Path.GetTempPath(), ShadowRootPrefix + "*"))
+                    {
+                        try
+                        {
+                            if (DateTime.UtcNow - Directory.GetLastWriteTimeUtc(stale) > TimeSpan.FromHours(24))
+                                Directory.Delete(stale, recursive: true);
+                        }
+                        catch
+                        {
+                            // Another process may own it or it may have vanished.
+                        }
+                    }
+                }
+                catch
+                {
+                    // Temp directory inspection is best-effort only.
+                }
+
                 AppDomain.CurrentDomain.ProcessExit += (_, _) =>
                 {
                     List<string> roots;
@@ -408,7 +453,12 @@ public static class UserDataPatch
         public bool Exists(string relative)
         {
             lock (_gate)
+            {
+                if (IsPersistentPath(relative))
+                    return File.Exists(RealPath(relative));
+
                 return ShadowExistsLocked(relative) || RealExistsLocked(relative);
+            }
         }
 
         public bool IsDir(string relative)
@@ -417,6 +467,9 @@ public static class UserDataPatch
             {
                 if (relative.Length == 0)
                     return true;
+
+                if (IsPersistentPath(relative))
+                    return false;
 
                 if (IsTombstonedLocked(relative))
                     return false;
@@ -435,6 +488,12 @@ public static class UserDataPatch
         {
             lock (_gate)
             {
+                if (IsPersistentPath(relative))
+                {
+                    Directory.CreateDirectory(RealPath(relative));
+                    return;
+                }
+
                 // Mirror Directory.CreateDirectory failing when a file already occupies the path.
                 if (!IsTombstonedLocked(relative) &&
                     File.Exists(RealPath(relative)) &&
@@ -452,6 +511,14 @@ public static class UserDataPatch
         {
             lock (_gate)
             {
+                if (IsPersistentPath(relative))
+                {
+                    var persistentReal = RealPath(relative);
+                    if (File.Exists(persistentReal))
+                        File.Delete(persistentReal);
+                    return;
+                }
+
                 if (!ShadowExistsLocked(relative) && !RealExistsLocked(relative))
                     return;
 
@@ -510,12 +577,56 @@ public static class UserDataPatch
             File.Copy(realFull, shadowFull, overwrite: true);
         }
 
+        /// <summary>
+        ///     Opens a shadow-side file for a create/append mode. Tombstones are cleared only AFTER File.Open
+        ///         succeeds, so a failed create never resurrects a deleted path.
+        /// </summary>
+        private Stream OpenShadowCreateLocked(string relative, string shadowFull, FileMode fileMode, FileAccess access, FileShare share)
+        {
+            var parentOk = EnsureShadowParentLocked(relative);
+            if (!parentOk)
+                return File.Open(shadowFull, fileMode, access, share);
+
+            var stream = File.Open(shadowFull, fileMode, access, share);
+            ClearTombstoneChainLocked(relative);
+            return stream;
+        }
+
+        /// <summary>
+        ///     If the real file is read-only and the caller wants write access, let the runtime throw its own
+        ///         UnauthorizedAccessException rather than silently succeeding against a shadow copy.
+        /// </summary>
+        private static void ThrowIfReadOnlyRealFile(string realFull, FileAccess access, FileShare share)
+        {
+            if (!access.HasFlag(FileAccess.Write))
+                return;
+
+            try
+            {
+                if ((File.GetAttributes(realFull) & FileAttributes.ReadOnly) == 0)
+                    return;
+            }
+            catch
+            {
+                return;
+            }
+
+            // This is expected to throw UnauthorizedAccessException from the runtime. Open (not Create) is used
+            // so even an unusual platform where the attributes lied cannot truncate/mutate the real file.
+            using var probe = File.Open(realFull, FileMode.Open, FileAccess.Write, share);
+        }
+
         public Stream Open(string relative, FileMode fileMode, FileAccess access, FileShare share)
         {
             lock (_gate)
             {
                 var shadowFull = ShadowPath(relative);
                 var realFull = RealPath(relative);
+
+                // The server-issued persistence token is deliberately disk-backed across sessions (F3).
+                if (IsPersistentPath(relative))
+                    return File.Open(realFull, fileMode, access, share);
+
                 var shadowIsDir = Directory.Exists(shadowFull);
                 var realIsDir = !IsTombstonedLocked(relative) && Directory.Exists(realFull);
 
@@ -525,57 +636,66 @@ public static class UserDataPatch
                 var shadowFile = File.Exists(shadowFull);
                 var realFile = !IsTombstonedLocked(relative) && File.Exists(realFull);
 
+                if (shadowFile)
+                    return File.Open(shadowFull, fileMode, access, share);
+
+                if (realFile)
+                {
+                    switch (fileMode)
+                    {
+                        case FileMode.Open:
+                            if (access == FileAccess.Read)
+                                return File.Open(realFull, fileMode, access, share);
+
+                            ThrowIfReadOnlyRealFile(realFull, access, share);
+                            CopyRealToShadowLocked(relative);
+                            return File.Open(shadowFull, fileMode, access, share);
+
+                        case FileMode.Truncate:
+                            ThrowIfReadOnlyRealFile(realFull, access, share);
+                            CopyRealToShadowLocked(relative);
+                            return File.Open(shadowFull, fileMode, access, share);
+
+                        case FileMode.CreateNew:
+                            // Existing real file: let the runtime produce the IOException without touching it.
+                            return File.Open(realFull, fileMode, access, share);
+
+                        case FileMode.Create:
+                            ThrowIfReadOnlyRealFile(realFull, access, share);
+                            return OpenShadowCreateLocked(relative, shadowFull, fileMode, access, share);
+
+                        case FileMode.OpenOrCreate:
+                            if (access == FileAccess.Read)
+                                return File.Open(realFull, fileMode, access, share);
+
+                            ThrowIfReadOnlyRealFile(realFull, access, share);
+                            CopyRealToShadowLocked(relative);
+                            return File.Open(shadowFull, fileMode, access, share);
+
+                        case FileMode.Append:
+                            ThrowIfReadOnlyRealFile(realFull, access, share);
+                            CopyRealToShadowLocked(relative);
+                            return File.Open(shadowFull, fileMode, access, share);
+
+                        default:
+                            ThrowIfReadOnlyRealFile(realFull, access, share);
+                            CopyRealToShadowLocked(relative);
+                            return File.Open(shadowFull, fileMode, access, share);
+                    }
+                }
+
                 switch (fileMode)
                 {
                     case FileMode.Open:
                     case FileMode.Truncate:
-                        if (shadowFile)
-                            return File.Open(shadowFull, fileMode, access, share);
-
-                        if (realFile)
-                        {
-                            if (fileMode == FileMode.Open && access == FileAccess.Read)
-                                return File.Open(realFull, fileMode, access, share);
-
-                            CopyRealToShadowLocked(relative);
-                            return File.Open(shadowFull, fileMode, access, share);
-                        }
-
                         EnsureShadowParentLocked(relative);
                         return File.Open(shadowFull, fileMode, access, share);
 
                     case FileMode.CreateNew:
-                        if (shadowFile)
-                            return File.Open(shadowFull, fileMode, access, share);
-                        if (realFile)
-                            return File.Open(realFull, fileMode, access, share);
-
-                        EnsureShadowParentLocked(relative);
-                        ClearTombstoneChainLocked(relative);
-                        return File.Open(shadowFull, fileMode, access, share);
-
                     case FileMode.Create:
-                        EnsureShadowParentLocked(relative);
-                        ClearTombstoneChainLocked(relative);
-                        return File.Open(shadowFull, fileMode, access, share);
-
                     case FileMode.OpenOrCreate:
                     case FileMode.Append:
-                        if (shadowFile)
-                            return File.Open(shadowFull, fileMode, access, share);
-
-                        if (realFile)
-                        {
-                            if (fileMode == FileMode.OpenOrCreate && access == FileAccess.Read)
-                                return File.Open(realFull, fileMode, access, share);
-
-                            CopyRealToShadowLocked(relative);
-                            return File.Open(shadowFull, fileMode, access, share);
-                        }
-
-                        EnsureShadowParentLocked(relative);
-                        ClearTombstoneChainLocked(relative);
-                        return File.Open(shadowFull, fileMode, access, share);
+                        return OpenShadowCreateLocked(relative, shadowFull, fileMode, access, share);
 
                     default:
                         EnsureShadowParentLocked(relative);
@@ -591,7 +711,7 @@ public static class UserDataPatch
         [StackTraceHidden]
         public void ThrowBclFileNotFoundException()
         {
-            var missing = Path.Combine(ShadowRoot, "__sanabi_missing_" + Guid.NewGuid().ToString("N"));
+            var missing = Path.Combine(ShadowRoot, MissingFilePrefix + Guid.NewGuid().ToString("N"));
             File.Open(missing, FileMode.Open, FileAccess.Read, FileShare.Read);
         }
 

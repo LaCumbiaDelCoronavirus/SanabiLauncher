@@ -15,8 +15,8 @@ public static partial class AssemblyLoadingManager
 
     /// <summary>
     ///     GameShared entry-point instances of our loaded mods. We drive their lifecycle ourselves (see the
-    ///         BroadcastRunLevel/BroadcastUpdate/Shutdown postfixes) instead of registering them in the engine's
-    ///         Mods list, so our mods never surface in <c>BaseModLoader.LoadedModules</c>.
+    ///         BroadcastRunLevel/BroadcastUpdate/Shutdown postfixes instead of registering them in engine Mods);
+    ///         they are surfaced through the LoadedModules/GetAssembly overlays.
     /// </summary>
     private static readonly List<object> _detachedEntryPoints = new();
 
@@ -25,7 +25,8 @@ public static partial class AssemblyLoadingManager
     ///         have no parameters.
     /// </summary>
     /// <param name="async">Whether to run the method on another task.</param>
-    public static void Enter(MethodInfo entryMethod, bool async = false)
+    /// <param name="engineView">Whether the invoked code is external mod code (which must get the filtered view, not a hidden caller's unfiltered view).</param>
+    public static void Enter(MethodInfo entryMethod, bool async = false, bool engineView = false)
     {
         var parameters = entryMethod.GetParameters();
         object?[]? invokedParameters = null;
@@ -58,9 +59,9 @@ public static partial class AssemblyLoadingManager
         }
 
         if (async)
-            _ = Task.Run(() => InvokeEntry(entryMethod, invokedParameters));
+            _ = Task.Run(() => InvokeEntry(entryMethod, invokedParameters, engineView));
         else
-            InvokeEntry(entryMethod, invokedParameters);
+            InvokeEntry(entryMethod, invokedParameters, engineView);
 
         Console.WriteLine($"Entered patch at {entryMethod.DeclaringType?.FullName}");
     }
@@ -69,11 +70,19 @@ public static partial class AssemblyLoadingManager
     ///     Invokes an entry method, logging instead of throwing so one failing
     ///         patch can't stop the rest.
     /// </summary>
-    private static void InvokeEntry(MethodInfo entryMethod, object?[]? invokedParameters)
+    private static void InvokeEntry(MethodInfo entryMethod, object?[]? invokedParameters, bool engineView = false)
     {
         try
         {
-            entryMethod.Invoke(null, invokedParameters);
+            if (engineView)
+            {
+                using (AssemblyHidingManager.ForceEngineView())
+                    entryMethod.Invoke(null, invokedParameters);
+            }
+            else
+            {
+                entryMethod.Invoke(null, invokedParameters);
+            }
         }
         catch (Exception exception)
         {
@@ -151,7 +160,8 @@ public static partial class AssemblyLoadingManager
 
             try
             {
-                method.Invoke(entryPoint, arguments);
+                using (AssemblyHidingManager.ForceEngineView())
+                    method.Invoke(entryPoint, arguments);
                 index++;
             }
             catch (Exception exception)
@@ -167,7 +177,7 @@ public static partial class AssemblyLoadingManager
     private static void EntSysManInitPostfix()
     {
         while (_pendingEntSysManUpdateCallbacks.TryDequeue(out var callbackInfo))
-            InvokeEntry(callbackInfo, null);
+            InvokeEntry(callbackInfo, null, engineView: true);
     }
 
     /// <summary>
@@ -200,10 +210,10 @@ public static partial class AssemblyLoadingManager
     }
 
     /// <summary>
-    ///     Loads a mod assembly into the game WITHOUT routing through the engine's <c>BaseModLoader.InitMod</c>
-    ///         (which would add it to the engine's Mods list and so to <c>LoadedModules</c>). We reproduce the
-    ///         one load-bearing effect — registering the assembly's types with the engine ReflectionManager —
-    ///         and drive the GameShared lifecycle ourselves via <see cref="_detachedEntryPoints"/>.
+    ///     Loads a mod assembly into the game WITHOUT routing through the engine's <c>BaseModLoader.InitMod</c>.
+    ///         It is registered as a visible loaded module (LoadedModules/GetAssembly/IsContentAssembly overlays)
+    ///         and exempt from hiding, its types are registered with the engine ReflectionManager, and the
+    ///         GameShared lifecycle is driven via <see cref="_detachedEntryPoints"/>.
     /// </summary>
     /// <param name="modLoader">The live engine ModLoader instance (to read its ReflectionManager/dependencies).</param>
     private static void LoadModAssemblyIntoGame(object modLoader, ILoadedModData modData)
@@ -238,7 +248,7 @@ public static partial class AssemblyLoadingManager
         if (GetModAssemblyEntryType(assembly) is { } modEntryType)
         {
             if (modEntryType?.GetMethod("Entry", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public) is { } modEntryMethod)
-                Enter(modEntryMethod, async: false); // Non-async makes it possible to print logs properly
+                Enter(modEntryMethod, async: false, engineView: true); // Non-async makes it possible to print logs properly
 
             if (modEntryType?.GetMethod("AfterEntitySystemsLoaded", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public) is { } entitySystemsLoadedMethod)
                 _pendingEntSysManUpdateCallbacks.Enqueue(entitySystemsLoadedMethod);
