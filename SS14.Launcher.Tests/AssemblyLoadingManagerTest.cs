@@ -18,6 +18,7 @@ public sealed class AssemblyLoadingManagerTest
     {
         var modAssembly = typeof(AssemblyLoadingManagerTest).Assembly;
         AssemblyLoadingManager.RegisterLoadedModAssembly(modAssembly);
+        AssemblyLoadingManager.RegisterLoadedModAssembly(modAssembly); // duplicate must be idempotent
 
         try
         {
@@ -36,6 +37,7 @@ public sealed class AssemblyLoadingManagerTest
                 Assert.That(first, Does.Contain(modAssembly));
                 Assert.That(second, Does.Contain(modAssembly));
                 Assert.That(first, Is.Not.SameAs(second), "callers must get fresh arrays, not shared state");
+                Assert.That(first.Count(item => item == modAssembly), Is.EqualTo(1), "duplicate registration");
             });
 
             var getAssemblyPrefix = typeof(AssemblyLoadingManager).GetMethod("GetAssemblyPrefix", PrivateStatic)!;
@@ -47,10 +49,56 @@ public sealed class AssemblyLoadingManagerTest
                 Assert.That(runOriginal, Is.False);
                 Assert.That(prefixArgs[0], Is.SameAs(modAssembly));
             });
+
+            var isContentAssemblyPostfix = typeof(AssemblyLoadingManager).GetMethod("IsContentAssemblyPostfix", PrivateStatic)!;
+            object?[] contentArgs = [false, modAssembly];
+            isContentAssemblyPostfix.Invoke(null, contentArgs);
+            object?[] foreignArgs = [false, typeof(object).Assembly];
+            isContentAssemblyPostfix.Invoke(null, foreignArgs);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(contentArgs[0], Is.True);
+                Assert.That(foreignArgs[0], Is.False);
+            });
         }
         finally
         {
             RemoveRegisteredMod(modAssembly);
+        }
+    }
+
+    [Test]
+    public void LoadedModulesOverlay_NoModsLeavesOriginalUntouched()
+    {
+        var modAssembly = typeof(AssemblyLoadingManagerTest).Assembly;
+        var listField = typeof(AssemblyLoadingManager).GetField("_loadedModAssemblies", PrivateStatic)!;
+        var lockField = typeof(AssemblyLoadingManager).GetField("_loadedModAssembliesLock", PrivateStatic)!;
+        var list = (List<Assembly>)listField.GetValue(null)!;
+        var lockObject = lockField.GetValue(null)!;
+
+        List<Assembly> saved;
+        lock (lockObject)
+        {
+            saved = [.. list];
+            list.Clear();
+        }
+
+        try
+        {
+            var loadedModulesPostfix = typeof(AssemblyLoadingManager).GetMethod("LoadedModulesPostfix", PrivateStatic)!;
+            IEnumerable<Assembly> original = new[] { typeof(object).Assembly };
+            object?[] args = [original];
+            loadedModulesPostfix.Invoke(null, args);
+            Assert.That(args[0], Is.SameAs(original));
+        }
+        finally
+        {
+            lock (lockObject)
+            {
+                list.Clear();
+                list.AddRange(saved);
+            }
         }
     }
 

@@ -382,19 +382,32 @@ public sealed class AssemblyHidingManagerTest
     }
 
     [Test]
-    public void IsCallsiteThroughHiddenAssembly_FindsHiddenFrameDeepInStack()
+    public void IsCallsiteThroughHiddenAssembly_FindsHiddenFrameBelowDeepNonHiddenStack()
     {
-        Hide(TestAssemblyName, exact: true);
+        // System.Linq is hidden; the lambda and recursion frames belong to the non-hidden test assembly. The
+        // hidden System.Linq iterator frames sit >64 frames below the hooked call, so a 16-frame bound would fail.
+        Hide("System.Linq", exact: true);
+        try
+        {
+            var found = System.Linq.Enumerable.Range(0, 1)
+                .Select(_ => CheckCallsiteDeepNonTail(64))
+                .First();
 
-        Assert.That(CheckCallsiteDeep(64), Is.True);
+            Assert.That(found, Is.True);
+        }
+        finally
+        {
+            AssemblyHidingManager.UnhideAssembly("System.Linq");
+            _hiddenDuringTest.Remove("System.Linq");
+        }
     }
 
-    private static bool CheckCallsiteDeep(int remaining)
+    private static bool CheckCallsiteDeepNonTail(int remaining)
     {
         if (remaining <= 0)
             return AssemblyHidingManager.IsCallsiteThroughHiddenAssembly();
 
-        var result = CheckCallsiteDeep(remaining - 1);
+        var result = CheckCallsiteDeepNonTail(remaining - 1);
         if (!result)
             return false;
 
@@ -408,19 +421,43 @@ public sealed class AssemblyHidingManagerTest
         var assembly = System.Reflection.Emit.AssemblyBuilder.DefineDynamicAssembly(
             new AssemblyName("SanabiTestMod"), System.Reflection.Emit.AssemblyBuilderAccess.Run);
 
-        Assert.That(AssemblyHidingManager.ShouldHideAssembly("SanabiTestMod"), Is.True, "precondition");
+        Assert.That(AssemblyHidingManager.ShouldHideAssembly(assembly), Is.True, "precondition");
 
         AssemblyHidingManager.ExemptAssemblyFromHiding(assembly);
         try
         {
-            Assert.That(AssemblyHidingManager.ShouldHideAssembly("SanabiTestMod"), Is.False);
+            Assert.That(AssemblyHidingManager.ShouldHideAssembly(assembly), Is.False);
         }
         finally
         {
             AssemblyHidingManager.UnexemptAssemblyFromHiding(assembly);
         }
 
-        Assert.That(AssemblyHidingManager.ShouldHideAssembly("SanabiTestMod"), Is.True);
+        Assert.That(AssemblyHidingManager.ShouldHideAssembly(assembly), Is.True);
+    }
+
+    [Test]
+    public void ExemptAssemblyFromHiding_SameNameDoesNotUnhideProtectedAssembly()
+    {
+        Hide("Sanabi", exact: false);
+        var colliding = System.Reflection.Emit.AssemblyBuilder.DefineDynamicAssembly(
+            new AssemblyName("Sanabi.Framework"), System.Reflection.Emit.AssemblyBuilderAccess.Run);
+        var protectedAssembly = typeof(AssemblyHidingManager).Assembly;
+
+        AssemblyHidingManager.ExemptAssemblyFromHiding(colliding);
+        try
+        {
+            Assert.Multiple(() =>
+            {
+                Assert.That(AssemblyHidingManager.ShouldHideAssembly(colliding), Is.False);
+                Assert.That(AssemblyHidingManager.ShouldHideAssembly(protectedAssembly), Is.True);
+                Assert.That(AssemblyHidingManager.ShouldHideAssembly("Sanabi.Framework"), Is.True);
+            });
+        }
+        finally
+        {
+            AssemblyHidingManager.UnexemptAssemblyFromHiding(colliding);
+        }
     }
 
     [Test]

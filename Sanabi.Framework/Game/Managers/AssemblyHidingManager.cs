@@ -86,7 +86,14 @@ public static class AssemblyHidingManager
 
     /// <summary>
     ///     Assemblies that must stay visible even if their simple name matches a hide rule (e.g. a user mod whose
-    ///         name happens to contain "Sanabi" or "Harmony"). Compared by simple name.
+    ///         name happens to contain "Sanabi" or "Harmony"). Compared by assembly identity, never by name, so a
+    ///         same-named mod cannot un-hide the real Sanabi/Harmony assembly.
+    /// </summary>
+    private static readonly ConcurrentDictionary<Assembly, byte> _exemptAssemblies = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>
+    ///     Names of exempt assemblies, only used to avoid normalizing an intentionally user-visible Source string
+    ///         that is ambiguous with an exempt mod assembly name.
     /// </summary>
     private static volatile HashSet<string> _exemptAssemblyNames = new(StringComparer.Ordinal);
 
@@ -98,6 +105,26 @@ public static class AssemblyHidingManager
     private static string? _trustedExceptionSourceName;
     private static MethodBase? _trustedFallbackTargetSite;
     private static bool _assemblyLoadSubscribed;
+
+    /// <summary>
+    ///     Exceptions whose Source property was explicitly set by user/content code: the Source postfix must leave
+    ///     those values untouched (a clean client preserves user-set Source).
+    /// </summary>
+    private static readonly ConditionalWeakTable<Exception, object> _userSetExceptionSources = new();
+    private static readonly object _userSetExceptionSourcesLock = new();
+
+    private sealed class ExceptionProvenanceOverride(MethodBase targetSite, string source)
+    {
+        public readonly MethodBase TargetSite = targetSite;
+        public readonly string Source = source;
+    }
+
+    /// <summary>
+    ///     Exceptions whose failures we deliberately originate in engine/BCL code: report the clean-engine
+    ///     TargetSite/Source explicitly instead of the Harmony detour's DynamicMethod/0Harmony values.
+    /// </summary>
+    private static readonly ConditionalWeakTable<Exception, ExceptionProvenanceOverride> _exceptionProvenanceOverrides = new();
+    private static readonly object _exceptionProvenanceOverridesLock = new();
 
     /// <summary>
     ///     Cache of the filtered view of an engine-owned assembly list (keyed by the original list object),
@@ -196,14 +223,16 @@ public static class AssemblyHidingManager
     /// </summary>
     public static void ExemptAssemblyFromHiding(Assembly assembly)
     {
-        var name = GetAssemblyName(assembly);
-        if (string.IsNullOrEmpty(name))
-            return;
+        _exemptAssemblies[assembly] = 0;
 
-        lock (_hiddenSnapshotLock)
+        var name = GetAssemblyName(assembly);
+        if (!string.IsNullOrEmpty(name))
         {
-            var updated = new HashSet<string>(_exemptAssemblyNames, StringComparer.Ordinal) { name };
-            _exemptAssemblyNames = updated;
+            lock (_hiddenSnapshotLock)
+            {
+                var updated = new HashSet<string>(_exemptAssemblyNames, StringComparer.Ordinal) { name };
+                _exemptAssemblyNames = updated;
+            }
         }
 
         InvalidateHiddenCaches();
@@ -214,21 +243,38 @@ public static class AssemblyHidingManager
     /// </summary>
     public static void UnexemptAssemblyFromHiding(Assembly assembly)
     {
-        var name = GetAssemblyName(assembly);
-        if (string.IsNullOrEmpty(name))
+        if (!_exemptAssemblies.TryRemove(assembly, out _))
             return;
 
-        lock (_hiddenSnapshotLock)
+        var name = GetAssemblyName(assembly);
+        if (!string.IsNullOrEmpty(name))
         {
-            if (!_exemptAssemblyNames.Contains(name))
-                return;
-
-            var updated = new HashSet<string>(_exemptAssemblyNames, StringComparer.Ordinal);
-            updated.Remove(name);
-            _exemptAssemblyNames = updated;
+            lock (_hiddenSnapshotLock)
+            {
+                var updated = new HashSet<string>(_exemptAssemblyNames, StringComparer.Ordinal);
+                updated.Remove(name);
+                _exemptAssemblyNames = updated;
+            }
         }
 
         InvalidateHiddenCaches();
+    }
+
+    /// <summary>
+    ///     Registers explicit clean-engine provenance for an exception deliberately produced by an engine/BCL path.
+    /// </summary>
+    public static void RegisterExceptionProvenanceOverride(Exception exception, MethodBase targetSite)
+    {
+        var declaringType = targetSite.DeclaringType;
+        if (declaringType is null)
+            return;
+
+        var source = GetAssemblyName(declaringType.Assembly);
+        lock (_exceptionProvenanceOverridesLock)
+        {
+            _exceptionProvenanceOverrides.Remove(exception);
+            _exceptionProvenanceOverrides.Add(exception, new ExceptionProvenanceOverride(targetSite, source));
+        }
     }
 
     private static void RebuildHiddenSnapshot()
@@ -268,10 +314,12 @@ public static class AssemblyHidingManager
 
     private static void OnAssemblyLoaded(object? sender, AssemblyLoadEventArgs args)
     {
-        if (!ShouldHideAssembly(GetAssemblyName(args.LoadedAssembly)))
+        // Avoid locks/I/O while the runtime loader lock may be held. A version bump makes both caches rebuild.
+        var loadedName = args.LoadedAssembly.GetName().Name ?? "";
+        if (!ShouldHideAssembly(loadedName))
             return;
 
-        ResetHiddenTypeNames();
+        Interlocked.Increment(ref _hiddenVersion);
         _stackTraceCache.Clear();
     }
 
@@ -331,11 +379,17 @@ public static class AssemblyHidingManager
             PatchStackTraceGetter(typeof(Environment), nameof(LieStackTrace));
             PatchStackTraceGetter(typeof(Exception), nameof(LieExceptionStackTrace));
 
-            // Normalise hidden/Harmony origin on exception provenance getters (H1).
+            // Normalise hidden/Harmony origin on exception provenance getters (H1). User-set Source values are
+            // tracked via the setter hook and never rewritten.
+            var sourceProperty = typeof(Exception).GetProperty(nameof(Exception.Source));
             PatchHelpers.TryPatchMethod(
-                typeof(Exception).GetProperty(nameof(Exception.Source))?.GetGetMethod(),
+                sourceProperty?.GetGetMethod(),
                 PatchHelpers.GetMethod(LieExceptionSource),
                 HarmonyPatchType.Postfix);
+            PatchHelpers.TryPatchMethod(
+                sourceProperty?.GetSetMethod(),
+                PatchHelpers.GetMethod(MarkUserSetExceptionSource),
+                HarmonyPatchType.Prefix);
             PatchHelpers.TryPatchMethod(
                 typeof(Exception).GetProperty(nameof(Exception.TargetSite))?.GetGetMethod(),
                 PatchHelpers.GetMethod(LieExceptionTargetSite),
@@ -487,7 +541,7 @@ public static class AssemblyHidingManager
     {
         // Fast path: almost every read is of a non-hidden type. Checking the real result assembly is cheap and
         // avoids any stack walk (D1: trusted/content types must not pay hook overhead that scales with depth).
-        if (_inLyingTypeAssembly || __result is null || !ShouldHideAssembly(GetAssemblyName(__result)))
+        if (_inLyingTypeAssembly || __result is null || !ShouldHideAssembly(__result))
             return;
 
         // Hidden types are rare. Set the reentrancy guard before any stack walk: reading frame
@@ -568,7 +622,10 @@ public static class AssemblyHidingManager
 
         if (ReflectionManager.TryGetTypeByQualifiedName(ReflectionManagerTypeName, out var reflectionManager))
         {
-            PatchEngineMember(reflectionManager.GetProperty("Assemblies")?.GetGetMethod(), "ReflectionManager.Assemblies", patchMethod);
+            PatchEngineMember(
+                reflectionManager.GetProperty("Assemblies")?.GetGetMethod(),
+                "ReflectionManager.Assemblies",
+                PatchHelpers.GetMethod(ReflectionManagerAssembliesPostfix));
             PatchEngineMember(
                 reflectionManager.GetMethod("FindAllTypes", BindingFlags.Public | BindingFlags.Instance, null, Type.EmptyTypes, null),
                 "ReflectionManager.FindAllTypes",
@@ -593,6 +650,37 @@ public static class AssemblyHidingManager
 
         // NOTE: BaseModLoader.LoadedModules is not scrubbed here: external mods are no longer hidden and
         // AssemblyLoadingManager patches that getter to include them as first-class loaded modules (B2/B3).
+    }
+
+    /// <summary>
+    ///     Dedicated postfix for ReflectionManager.Assemblies: returns the cached filtered List&lt;Assembly&gt;
+    ///         without any stack walk. This property is read in the D1 latency probe; Sanabi itself never reads it,
+    ///         so always returning the external filtered view is safe while keeping repeated reads identity-stable.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    [StackTraceHidden]
+    private static void ReflectionManagerAssembliesPostfix(ref object __result)
+    {
+        if (__result is not List<Assembly> assemblyList)
+        {
+            DetectionVectorPatcher(ref __result);
+            return;
+        }
+
+        var hasHidden = false;
+        foreach (var assembly in assemblyList)
+        {
+            if (ShouldHideAssembly(assembly))
+            {
+                hasHidden = true;
+                break;
+            }
+        }
+
+        if (!hasHidden)
+            return;
+
+        __result = GetFilteredAssemblyList(assemblyList, alreadyHasHidden: true)!;
     }
 
     /// <summary>
@@ -637,7 +725,7 @@ public static class AssemblyHidingManager
     [StackTraceHidden]
     private static void LieLocation(ref string __result, Assembly __instance)
     {
-        if (!ShouldHideAssembly(GetAssemblyName(__instance)))
+        if (!ShouldHideAssembly(__instance))
             return;
 
         if (IsCallsiteThroughHiddenAssembly(ignoredFirst: 2)) // ignore callsites of IsCallsiteThroughHiddenAssembly and this
@@ -680,19 +768,52 @@ public static class AssemblyHidingManager
     }
 
     /// <summary>
-    ///     Removes every line of the stack trace that mentions a hidden assembly.
-    ///         Results are cached so that repeated reads of the same trace stay cheap.
+    ///     Prefix on Exception.Source setter: marks exceptions whose Source was explicitly set by user/content
+    ///         code, so the getter never rewrites a value the clean client would return as-is.
     /// </summary>
+    [StackTraceHidden]
+    private static void MarkUserSetExceptionSource(Exception __instance)
+    {
+        lock (_userSetExceptionSourcesLock)
+        {
+            _userSetExceptionSources.Remove(__instance);
+            _userSetExceptionSources.Add(__instance, new object());
+        }
+    }
+
+    private static bool IsUserSetExceptionSource(Exception exception)
+    {
+        lock (_userSetExceptionSourcesLock)
+            return _userSetExceptionSources.TryGetValue(exception, out _);
+    }
+
+    private static bool TryGetExceptionProvenanceOverride(Exception exception, out ExceptionProvenanceOverride? provenance)
+    {
+        lock (_exceptionProvenanceOverridesLock)
+            return _exceptionProvenanceOverrides.TryGetValue(exception, out provenance);
+    }
+
     /// <summary>
     ///     Postfix on Exception.Source: an exception thrown from a hidden assembly (including a Harmony-patched
     ///         original body, whose runtime-assigned Source is "0Harmony") reports a trusted simple name to
-    ///         external callers (H1). Hidden callers still see the true source.
+    ///         external callers (H1). Hidden callers still see the true source; user-set values are untouched.
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     [StackTraceHidden]
-    private static void LieExceptionSource(ref string? __result)
+    private static void LieExceptionSource(ref string? __result, Exception __instance)
     {
-        if (string.IsNullOrEmpty(__result) || !ShouldHideAssembly(__result!))
+        if (IsUserSetExceptionSource(__instance))
+            return;
+
+        if (TryGetExceptionProvenanceOverride(__instance, out var provenance) && provenance is not null)
+        {
+            __result = provenance.Source;
+            return;
+        }
+
+        if (string.IsNullOrEmpty(__result) ||
+            _exemptAssemblyNames.Contains(__result!) ||
+            !ShouldHideAssembly(__result!))
             return;
 
         if (IsCallsiteThroughHiddenAssembly(ignoredFirst: 2))
@@ -707,8 +828,14 @@ public static class AssemblyHidingManager
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     [StackTraceHidden]
-    private static void LieExceptionTargetSite(ref MethodBase? __result)
+    private static void LieExceptionTargetSite(ref MethodBase? __result, Exception __instance)
     {
+        if (TryGetExceptionProvenanceOverride(__instance, out var provenance) && provenance is not null)
+        {
+            __result = provenance.TargetSite;
+            return;
+        }
+
         if (__result is null)
             return;
 
@@ -733,6 +860,10 @@ public static class AssemblyHidingManager
         __result = _trustedFallbackTargetSite;
     }
 
+    /// <summary>
+    ///     Removes every line of the stack trace that mentions a hidden assembly.
+    ///         Results are cached so that repeated reads of the same trace stay cheap.
+    /// </summary>
     [StackTraceHidden]
     private static string FilterStackTrace(string original)
     {
@@ -818,7 +949,7 @@ public static class AssemblyHidingManager
         {
             try
             {
-                if (!ShouldHideAssembly(GetAssemblyName(assembly)))
+                if (!ShouldHideAssembly(assembly))
                     continue;
 
                 foreach (var type in assembly.GetTypes())
@@ -887,14 +1018,21 @@ public static class AssemblyHidingManager
         __result = null;
     }
 
+    /// <returns>Whether the given assembly is currently hidden (identity-aware for exempt mods).</returns>
+    [StackTraceHidden]
+    public static bool ShouldHideAssembly(Assembly assembly)
+    {
+        if (assembly is null || _exemptAssemblies.ContainsKey(assembly))
+            return false;
+
+        return ShouldHideAssembly(GetAssemblyName(assembly));
+    }
+
     /// <returns>Whether the given assembly name matches any currently hidden entry.</returns>
     [StackTraceHidden]
     public static bool ShouldHideAssembly(string ourAssemblyName)
     {
         if (string.IsNullOrEmpty(ourAssemblyName))
-            return false;
-
-        if (_exemptAssemblyNames.Contains(ourAssemblyName))
             return false;
 
         if (_exactHiddenSet.Contains(ourAssemblyName))
@@ -1015,7 +1153,7 @@ public static class AssemblyHidingManager
             var filtered = new List<Assembly>(original.Count);
             foreach (var assembly in original)
             {
-                if (!ShouldHideAssembly(GetAssemblyName(assembly)))
+                if (!ShouldHideAssembly(assembly))
                     filtered.Add(assembly);
             }
 
@@ -1089,7 +1227,7 @@ public static class AssemblyHidingManager
     }
 
     [StackTraceHidden]
-    private static bool ShouldHideType(Type type) => ShouldHideAssembly(GetAssemblyName(type.Assembly));
+    private static bool ShouldHideType(Type type) => ShouldHideAssembly(type.Assembly);
 
     /// <summary>
     ///     Whether an assembly belongs to the engine (or is part of the runtime itself).
@@ -1120,13 +1258,13 @@ public static class AssemblyHidingManager
         {
             case Assembly[] originalAssemblies:
             {
-                if (!originalAssemblies.Any(assembly => ShouldHideAssembly(GetAssemblyName(assembly))))
+                if (!originalAssemblies.Any(assembly => ShouldHideAssembly(assembly)))
                     return;
 
                 if (IsCallsiteThroughHiddenAssembly(ignoredFirst: 2))
                     return;
 
-                var filtered = originalAssemblies.Where(assembly => !ShouldHideAssembly(GetAssemblyName(assembly))).ToList();
+                var filtered = originalAssemblies.Where(assembly => !ShouldHideAssembly(assembly)).ToList();
                 __result = BuildTypedArray(originalAssemblies, filtered);
                 return;
             }
@@ -1135,7 +1273,7 @@ public static class AssemblyHidingManager
                 var hasHidden = false;
                 foreach (var assembly in assemblyEnumerable)
                 {
-                    if (ShouldHideAssembly(GetAssemblyName(assembly)))
+                    if (ShouldHideAssembly(assembly))
                     {
                         hasHidden = true;
                         break;
@@ -1156,7 +1294,7 @@ public static class AssemblyHidingManager
                     return;
                 }
 
-                var filtered = assemblyEnumerable.Where(assembly => !ShouldHideAssembly(GetAssemblyName(assembly))).ToList();
+                var filtered = assemblyEnumerable.Where(assembly => !ShouldHideAssembly(assembly)).ToList();
                 __result = filtered;
                 return;
             }
@@ -1297,11 +1435,12 @@ public static class AssemblyHidingManager
             if (EngineOverridenCallsites.Contains(methodInfo))
                 onlyInEngine = true;
 
-            var assemblyName = GetAssemblyName(declaringType.Assembly);
+            var declaringAssembly = declaringType.Assembly;
+            var assemblyName = GetAssemblyName(declaringAssembly);
             if (onlyInEngine && !IsEngineAssembly(assemblyName))
                 wasOutsideEngine = true;
 
-            if (ShouldHideAssembly(assemblyName))
+            if (ShouldHideAssembly(declaringAssembly))
                 return true;
         }
 

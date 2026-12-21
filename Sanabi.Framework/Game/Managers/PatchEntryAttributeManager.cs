@@ -35,7 +35,11 @@ public static class PatchEntryAttributeManager
                     // Enter logs failures itself, but guard here too so nothing can abort the loop
                     try
                     {
-                        AssemblyLoadingManager.Enter(method, async: attribute.Async, engineView: false);
+                        var declaringAssembly = method.DeclaringType?.Assembly ?? assembly;
+                        AssemblyLoadingManager.Enter(
+                            method,
+                            async: attribute.Async,
+                            engineView: !AssemblyHidingManager.ShouldHideAssembly(declaringAssembly));
                     }
                     catch (Exception exception)
                     {

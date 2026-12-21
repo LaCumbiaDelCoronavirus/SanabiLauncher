@@ -41,7 +41,9 @@ if (!expectVisible)
 // Engine-enumerator stubs, seeded with a hidden assembly (0Harmony), the Sanabi assembly, and a clean one.
 var reflectionManager = new Robust.Shared.Reflection.ReflectionManager();
 reflectionManager.AssembliesList.AddRange([typeof(object).Assembly, typeof(Harmony).Assembly, sanabiAssembly]);
-reflectionManager.TypesList.AddRange([sanabiType, typeof(string)]);
+// Include a concrete (non-abstract) hidden type so B1's GetAllChildren/FindAllTypes agreement check actually
+// exercises hidden-type filtering (a static class like AssemblyHidingManager is skipped by the stub's abstract filter).
+reflectionManager.TypesList.AddRange([sanabiType, typeof(Sanabi.Framework.Data.SanabiConfig), typeof(string)]);
 
 // A stack trace captured through a frame whose type name contains "Harmony", for the stack-trace probe.
 HarmonyFrameDecoy.Capture(out var environmentTrace, out var exceptionTrace);
@@ -62,7 +64,7 @@ var report = new List<(string Probe, List<string> Leaks)>
     ("A3 GetTypes array type", Probes.GetTypesArrayType(sanabiAssembly)),
     ("B1 Enumerator consistency", Probes.EnumeratorConsistency(reflectionManager, typeof(object))),
     ("C1 Direct lookup", Probes.DirectLookup(sanabiType)),
-    ("D1 Timing depth scaling", Probes.TimingDepthScaling()),
+    ("D1 Timing depth scaling", Probes.TimingDepthScaling(reflectionManager)),
     ("E0 Bait frames", Probes.BaitFrames()),
 };
 

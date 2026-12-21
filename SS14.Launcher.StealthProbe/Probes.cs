@@ -321,7 +321,7 @@ public static class Probes
     /// <summary>
     ///     D1: hooked getters must not scale with stack depth (depth 256 vs depth 8).
     /// </summary>
-    public static List<string> TimingDepthScaling()
+    public static List<string> TimingDepthScaling(Robust.Shared.Reflection.ReflectionManager reflectionManager)
     {
         var leaks = new List<string>();
         var types = new[] { typeof(Probes), typeof(HarmonyFrameDecoy), typeof(string), typeof(List<int>) };
@@ -330,7 +330,45 @@ public static class Probes
         var ratio = deep / Math.Max(shallow, 1e-9);
         if (ratio > 3.0 && deep > 25.0)
             leaks.Add($"D1: Type.Assembly depth ratio {ratio:F2} (depth8={shallow:F1}ns depth256={deep:F1}ns)");
+
+        var listShallow = DescendToMeasureAssemblies(reflectionManager, 8);
+        var listDeep = DescendToMeasureAssemblies(reflectionManager, 256);
+        var listRatio = listDeep / Math.Max(listShallow, 1e-9);
+        if (listRatio > 3.0 && listDeep > 25.0)
+            leaks.Add($"D1: Assemblies depth ratio {listRatio:F2} (depth8={listShallow:F1}ns depth256={listDeep:F1}ns)");
+
         return leaks;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static double DescendToMeasureAssemblies(Robust.Shared.Reflection.ReflectionManager reflectionManager, int remaining)
+    {
+        RuntimeHelpers.EnsureSufficientExecutionStack();
+        if (remaining <= 0)
+            return MeasureAssemblyList(reflectionManager);
+
+        var result = DescendToMeasureAssemblies(reflectionManager, remaining - 1);
+        return result + (remaining == int.MinValue ? 1d : 0d);
+    }
+
+    private static double MeasureAssemblyList(Robust.Shared.Reflection.ReflectionManager reflectionManager)
+    {
+        const int callsPerSample = 64;
+        var samples = new double[9];
+        for (var sample = 0; sample < samples.Length; sample++)
+        {
+            var sink = 0;
+            var start = Stopwatch.GetTimestamp();
+            for (var call = 0; call < callsPerSample; call++)
+                sink += reflectionManager.Assemblies is null ? 0 : 1;
+            var elapsed = Stopwatch.GetTimestamp() - start;
+            samples[sample] = (double)elapsed * 1_000_000_000d / Stopwatch.Frequency / callsPerSample;
+            if (sink == int.MinValue)
+                Console.WriteLine("unreachable");
+        }
+
+        Array.Sort(samples);
+        return samples[samples.Length / 2];
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -697,6 +735,10 @@ public static class Probes
             {
                 if (exception.GetType() != typeof(NullReferenceException))
                     leaks.Add($"Find(null): threw {exception.GetType().FullName}");
+                if (exception.TargetSite?.Name != "Find")
+                    leaks.Add($"Find(null): TargetSite {exception.TargetSite?.Name} != Find");
+                if (exception.Source != "Robust.Shared")
+                    leaks.Add($"Find(null): Source {exception.Source} != Robust.Shared");
                 CheckExceptionProvenance(leaks, exception);
             }
 
@@ -709,6 +751,99 @@ public static class Probes
             {
                 if (exception.GetType() != typeof(InvalidOperationException))
                     leaks.Add($"Find(..): threw {exception.GetType().FullName}");
+                if (exception.TargetSite?.Name != "Find")
+                    leaks.Add($"Find(..): TargetSite {exception.TargetSite?.Name} != Find");
+                if (exception.Source != "Robust.Shared")
+                    leaks.Add($"Find(..): Source {exception.Source} != Robust.Shared");
+                if (!exception.Message.Contains("Pattern may not contain", StringComparison.Ordinal))
+                    leaks.Add($"Find(..): unexpected message {exception.Message}");
+                CheckExceptionProvenance(leaks, exception);
+            }
+
+            // Successful Find, DirectoryEntries and Rename over the overlay.
+            try
+            {
+                var dtest = new ResPath("/dtest");
+                userData.CreateDir(dtest);
+                userData.CreateDir(dtest / "sub");
+                using (var stream = userData.Open(dtest / "a.tmp", FileMode.Create, FileAccess.Write, FileShare.None))
+                    stream.Write(new byte[] { 1 }, 0, 1);
+
+                var entries = userData.DirectoryEntries(dtest).ToList();
+                if (!entries.Contains("a.tmp") || !entries.Contains("sub"))
+                    leaks.Add($"DirectoryEntries: expected a.tmp/sub, got {string.Join(",", entries)}");
+
+                var foundFiles = userData.Find("*.tmp", recursive: true).files.ToList();
+                if (!foundFiles.Any(path => path.CanonPath == "/dtest/a.tmp"))
+                    leaks.Add($"Find: expected /dtest/a.tmp, got {string.Join(",", foundFiles.Select(path => path.CanonPath))}");
+
+                userData.Rename(dtest / "a.tmp", dtest / "b.tmp");
+                if (userData.Exists(dtest / "a.tmp") || !userData.Exists(dtest / "b.tmp"))
+                    leaks.Add("Rename: normal virtual rename did not move the file");
+
+                userData.Delete(dtest);
+            }
+            catch (Exception exception)
+            {
+                leaks.Add($"Find/Entries/Rename: threw {exception.GetType().FullName}");
+                CheckExceptionProvenance(leaks, exception);
+            }
+
+            // Persistent token path must stay coherent across DirectoryEntries/Find/CreateDir/Rename/OpenSubdirectory.
+            try
+            {
+                var tokenPath = new ResPath("/ks_session.bin");
+                using (var stream = userData.Open(tokenPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                    stream.Write(new byte[] { 1 }, 0, 1);
+
+                var rootEntries = userData.DirectoryEntries(new ResPath("/")).ToList();
+                if (!rootEntries.Contains("ks_session.bin"))
+                    leaks.Add("Persistent: DirectoryEntries('/') missing ks_session.bin");
+                var tokenFound = userData.Find("ks_session.bin", recursive: false).files
+                    .Any(path => path.CanonPath == "/ks_session.bin");
+                if (!tokenFound)
+                    leaks.Add("Persistent: Find missing ks_session.bin");
+
+                var moved = new ResPath("/moved_token.bin");
+                userData.Rename(tokenPath, moved);
+                if (userData.Exists(tokenPath))
+                    leaks.Add("Persistent: rename away left token visible");
+                if (!userData.Exists(moved))
+                    leaks.Add("Persistent: rename away lost moved token");
+                if (File.Exists(Path.Combine(realUserDataRoot, "ks_session.bin")))
+                    leaks.Add("Persistent: rename away left real token on disk");
+
+                userData.Rename(moved, tokenPath);
+                if (!userData.Exists(tokenPath) || !File.Exists(Path.Combine(realUserDataRoot, "ks_session.bin")))
+                    leaks.Add("Persistent: rename back did not restore real token");
+
+                userData.Delete(tokenPath);
+                var sourceFile = new ResPath("/token_source.tmp");
+                using (var stream = userData.Open(sourceFile, FileMode.Create, FileAccess.Write, FileShare.None))
+                    stream.Write(new byte[] { 2 }, 0, 1);
+                userData.Rename(sourceFile, tokenPath);
+                if (userData.Exists(sourceFile) || !userData.Exists(tokenPath) ||
+                    !File.Exists(Path.Combine(realUserDataRoot, "ks_session.bin")))
+                    leaks.Add("Persistent: rename non-persistent file onto token failed");
+
+                userData.Delete(tokenPath);
+                userData.CreateDir(tokenPath);
+                if (!userData.IsDir(tokenPath) || !userData.Exists(tokenPath))
+                    leaks.Add("Persistent: CreateDir token path not reflected by IsDir/Exists");
+
+                var child = userData.OpenSubdirectory(tokenPath);
+                using (var stream = child.Open(new ResPath("/child.txt"), FileMode.Create, FileAccess.Write, FileShare.None))
+                    stream.Write(new byte[] { 3 }, 0, 1);
+                if (!userData.Exists(tokenPath / "child.txt"))
+                    leaks.Add("Persistent: child OpenSubdirectory write invisible to parent");
+
+                userData.Delete(tokenPath);
+                if (userData.Exists(tokenPath) || Directory.Exists(Path.Combine(realUserDataRoot, "ks_session.bin")))
+                    leaks.Add("Persistent: Delete left token directory behind");
+            }
+            catch (Exception exception)
+            {
+                leaks.Add($"Persistent path operations: threw {exception.GetType().FullName}");
                 CheckExceptionProvenance(leaks, exception);
             }
 
@@ -789,6 +924,15 @@ public static class Probes
         {
             leaks.Add($"UserData: cleanup inspection threw {exception.GetType().FullName}");
         }
+
+        // Explicitly user-set Exception.Source values must not be rewritten (clean client preserves them).
+        var userSet = new InvalidOperationException();
+        userSet.Source = "Sanabi.Framework";
+        if (userSet.Source != "Sanabi.Framework")
+            leaks.Add($"H1: user-set Source rewritten to {userSet.Source}");
+        userSet.Source = "0Harmony";
+        if (userSet.Source != "0Harmony")
+            leaks.Add($"H1: user-set Source rewritten to {userSet.Source}");
 
         return leaks;
     }

@@ -45,6 +45,7 @@ public static class UserDataPatch
     // Resolved in Patch(), after the Enabled check
     private static Type WdpType = null!;
     private static MethodInfo WdpGetFullPath = null!;
+    private static MethodInfo WdpFindMethod = null!;
 
     private static PropertyInfo ResManUserData = null!;
 
@@ -58,7 +59,7 @@ public static class UserDataPatch
         if (!ReflectionManager.TryGetTypeByQualifiedName("Robust.Shared.ContentPack.WritableDirProvider", out var wdpType) ||
             !ReflectionManager.TryGetTypeByQualifiedName("Robust.Shared.ContentPack.ResourceManager", out var resMan) ||
             PatchHelpers.GetMethod(wdpType, "GetFullPath") is not { } wdpGetFullPath ||
-            PatchHelpers.GetMethod(wdpType, "Find") is null ||
+            PatchHelpers.GetMethod(wdpType, "Find") is not { } wdpFindMethod ||
             resMan.GetProperty("UserData") is not { } resManUserData)
         {
             SanabiLogger.LogWarn("UserDataPatch: couldn't resolve engine types/members, skipping patch!");
@@ -67,6 +68,7 @@ public static class UserDataPatch
 
         WdpType = wdpType;
         WdpGetFullPath = wdpGetFullPath;
+        WdpFindMethod = wdpFindMethod;
         ResManUserData = resManUserData;
 
         var resourceManagerInitialize = PatchHelpers.ResolveMethod(
@@ -177,10 +179,10 @@ public static class UserDataPatch
             return true;
 
         if (pattern is null)
-            ThrowEngineNullReferenceFromGetFullPath(context.State.RealRoot);
+            ThrowEngineFindFailure(context.State.RealRoot, pattern, recursive);
 
         if (pattern.Contains(".."))
-            ThrowTrustedInvalidPatternException();
+            ThrowEngineFindFailure(context.State.RealRoot, pattern, recursive);
 
         var (files, directories) = context.State.Find(GetProviderRelative(context), pattern, recursive);
 
@@ -194,31 +196,23 @@ public static class UserDataPatch
     }
 
     /// <summary>
-    ///     Produces a trusted <see cref="InvalidOperationException"/> for an invalid pattern without running the
-    ///         Harmony-patched engine Find (whose original body would report Source=0Harmony). System.Linq is a
-    ///         trusted engine anchor and throws InvalidOperationException for an empty sequence.
+    ///     Reproduces the engine provider's own failure for an invalid/missing Find pattern (message, type and
+    ///         provenance) without touching the overlay or real disk. The dummy provider is not stealthed, so the
+    ///         prefix lets the original engine Find body throw. Harmony's detour makes the inner exception report
+    ///         DynamicMethod/0Harmony, so register an explicit clean-engine TargetSite/Source override before
+    ///         rethrowing the original exception.
     /// </summary>
     [StackTraceHidden]
-    private static void ThrowTrustedInvalidPatternException()
-    {
-        _ = Enumerable.First(Array.Empty<object>());
-    }
-
-    /// <summary>
-    ///     Produces a NullReferenceException with engine provenance for Find(null), matching the real provider's
-    ///         behaviour without dereferencing null in patch code (H1). The engine's unpatched GetFullPath derefs
-    ///         its ResPath argument; unwrap and rethrow its NRE preserving Source/TargetSite.
-    /// </summary>
-    [StackTraceHidden]
-    private static void ThrowEngineNullReferenceFromGetFullPath(string realRoot)
+    private static void ThrowEngineFindFailure(string realRoot, string? pattern, bool recursive)
     {
         var dummy = Activator.CreateInstance(WdpType, [new DirectoryInfo(realRoot), true])!;
         try
         {
-            WdpGetFullPath.Invoke(dummy, [null!]);
+            WdpFindMethod.Invoke(dummy, [pattern!, recursive]);
         }
         catch (TargetInvocationException exception) when (exception.InnerException is { } inner)
         {
+            AssemblyHidingManager.RegisterExceptionProvenanceOverride(inner, WdpFindMethod);
             ExceptionDispatchInfo.Capture(inner).Throw();
         }
     }
@@ -455,7 +449,10 @@ public static class UserDataPatch
             lock (_gate)
             {
                 if (IsPersistentPath(relative))
-                    return File.Exists(RealPath(relative));
+                {
+                    var persistentReal = RealPath(relative);
+                    return File.Exists(persistentReal) || Directory.Exists(persistentReal);
+                }
 
                 return ShadowExistsLocked(relative) || RealExistsLocked(relative);
             }
@@ -469,7 +466,7 @@ public static class UserDataPatch
                     return true;
 
                 if (IsPersistentPath(relative))
-                    return false;
+                    return Directory.Exists(RealPath(relative));
 
                 if (IsTombstonedLocked(relative))
                     return false;
@@ -514,7 +511,9 @@ public static class UserDataPatch
                 if (IsPersistentPath(relative))
                 {
                     var persistentReal = RealPath(relative);
-                    if (File.Exists(persistentReal))
+                    if (Directory.Exists(persistentReal))
+                        Directory.Delete(persistentReal, recursive: true);
+                    else if (File.Exists(persistentReal))
                         File.Delete(persistentReal);
                     return;
                 }
@@ -808,6 +807,12 @@ public static class UserDataPatch
         {
             lock (_gate)
             {
+                if (IsPersistentPath(oldRelative) || IsPersistentPath(newRelative))
+                {
+                    RenamePersistentLocked(oldRelative, newRelative);
+                    return;
+                }
+
                 if (!ShadowExistsLocked(oldRelative) && !RealExistsLocked(oldRelative))
                 {
                     ThrowBclFileNotFoundException();
@@ -851,6 +856,119 @@ public static class UserDataPatch
                 // Directories are not used through Rename by the probes; let the runtime report the mismatch.
                 ThrowBclFileNotFoundException();
             }
+        }
+
+        /// <summary>
+        ///     Handles Rename when either side is the disk-backed persistence token path, keeping virtual and real
+        ///         views consistent (no real leftovers, no shadow-only ghost at the persistent path).
+        /// </summary>
+        private void RenamePersistentLocked(string oldRelative, string newRelative)
+        {
+            var oldPersistent = IsPersistentPath(oldRelative);
+            var newPersistent = IsPersistentPath(newRelative);
+            var oldShadow = ShadowPath(oldRelative);
+            var oldReal = RealPath(oldRelative);
+            var newShadow = ShadowPath(newRelative);
+            var newReal = RealPath(newRelative);
+
+            var oldShadowFile = !oldPersistent && File.Exists(oldShadow);
+            var oldShadowDir = !oldPersistent && Directory.Exists(oldShadow);
+            var oldRealFile = oldPersistent ? File.Exists(oldReal) : (!IsTombstonedLocked(oldRelative) && File.Exists(oldReal));
+            var oldRealDir = oldPersistent ? Directory.Exists(oldReal) : (!IsTombstonedLocked(oldRelative) && Directory.Exists(oldReal));
+
+            if (!oldShadowFile && !oldShadowDir && !oldRealFile && !oldRealDir)
+            {
+                ThrowBclFileNotFoundException();
+                return;
+            }
+
+            var newExists = newPersistent
+                ? File.Exists(newReal) || Directory.Exists(newReal)
+                : ShadowExistsLocked(newRelative) || RealExistsLocked(newRelative);
+            if (newExists)
+            {
+                var existing = newPersistent
+                    ? newReal
+                    : (File.Exists(newShadow) || Directory.Exists(newShadow) ? newShadow : newReal);
+                using var _ = File.Open(existing, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            }
+
+            if (newPersistent)
+            {
+                // Destination is real disk (the persistence token path). Copy data there, never delete the real
+                // source if it was an ordinary (non-persistent) virtualised real file: tombstone hides it instead.
+                if (oldPersistent)
+                {
+                    if (oldRealDir)
+                        Directory.Move(oldReal, newReal);
+                    else
+                        File.Move(oldReal, newReal);
+                    return;
+                }
+
+                if (oldShadowFile)
+                {
+                    File.Copy(oldShadow, newReal, overwrite: false);
+                    File.Delete(oldShadow);
+                }
+                else if (oldRealFile)
+                {
+                    File.Copy(oldReal, newReal, overwrite: false);
+                }
+                else
+                {
+                    ThrowBclFileNotFoundException();
+                    return;
+                }
+
+                _tombstones.Add(oldRelative);
+                return;
+            }
+
+            // Destination is shadow-only; source might be the real persistent token.
+            var parentWasVirtualDir = EnsureShadowParentLocked(newRelative);
+            if (parentWasVirtualDir)
+                Directory.CreateDirectory(Path.GetDirectoryName(newShadow)!);
+
+            if (oldPersistent)
+            {
+                if (oldRealDir)
+                {
+                    Directory.Move(oldReal, newShadow);
+                }
+                else if (oldRealFile)
+                {
+                    File.Copy(oldReal, newShadow, overwrite: false);
+                    File.Delete(oldReal);
+                }
+                else
+                {
+                    ThrowBclFileNotFoundException();
+                    return;
+                }
+            }
+            else if (oldShadowFile)
+            {
+                File.Move(oldShadow, newShadow);
+                _tombstones.Add(oldRelative);
+            }
+            else if (oldShadowDir)
+            {
+                Directory.Move(oldShadow, newShadow);
+                _tombstones.Add(oldRelative);
+            }
+            else if (oldRealFile)
+            {
+                File.Copy(oldReal, newShadow, overwrite: false);
+                _tombstones.Add(oldRelative);
+            }
+            else
+            {
+                ThrowBclFileNotFoundException();
+                return;
+            }
+
+            ClearTombstoneChainLocked(newRelative);
         }
     }
 }

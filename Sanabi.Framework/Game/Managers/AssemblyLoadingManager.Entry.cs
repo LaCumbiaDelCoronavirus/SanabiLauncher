@@ -59,9 +59,9 @@ public static partial class AssemblyLoadingManager
         }
 
         if (async)
-            _ = Task.Run(() => InvokeEntry(entryMethod, invokedParameters, engineView));
+            _ = Task.Run(() => InvokeEntry(entryMethod, invokedParameters, engineView: engineView));
         else
-            InvokeEntry(entryMethod, invokedParameters, engineView);
+            InvokeEntry(entryMethod, invokedParameters, engineView: engineView);
 
         Console.WriteLine($"Entered patch at {entryMethod.DeclaringType?.FullName}");
     }
@@ -229,7 +229,8 @@ public static partial class AssemblyLoadingManager
         // 1. Register types with the engine so EntitySystems/Components/Prototypes/serializers get discovered.
         //    This is the only engine step a mod genuinely needs; it does not touch the Mods/LoadedModules list.
         var reflectionManager = _modLoaderReflectionManagerField.GetValue(modLoader);
-        _loadAssembliesMethod.Invoke(reflectionManager, [(IEnumerable<Assembly>)[assembly]]);
+        using (AssemblyHidingManager.ForceEngineView())
+            _loadAssembliesMethod.Invoke(reflectionManager, [(IEnumerable<Assembly>)[assembly]]);
 
         // 2. Discover + instantiate GameShared entry points ourselves (mirroring InitMod, minus Mods.Add).
         //    We are a hidden-assembly caller, so GetTypes() returns the real, unfiltered type list here.
