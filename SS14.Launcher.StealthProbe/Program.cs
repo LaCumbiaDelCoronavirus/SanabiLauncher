@@ -68,6 +68,21 @@ var report = new List<(string Probe, List<string> Leaks)>
 
 if (!expectVisible)
 {
+    var previousLoadInternalMods = Sanabi.Framework.Data.SanabiConfig.ProcessConfig.LoadInternalMods;
+    Sanabi.Framework.Data.SanabiConfig.ProcessConfig.LoadInternalMods = true;
+    try
+    {
+        RceTripwirePatch.Patch();
+        BwoinkPatch.Patch();
+    }
+    finally
+    {
+        Sanabi.Framework.Data.SanabiConfig.ProcessConfig.LoadInternalMods = previousLoadInternalMods;
+    }
+
+    report.Add(("F1 Command filter", Probes.CommandFilterBehavior()));
+    report.Add(("F2 Bwoink canary", Probes.BwoinkCanaryBehavior()));
+
     // Exercise the user-data overlay and G1-G5/H1 semantics in a real hooked process.
     UserDataPatch.Patch();
     var userDataTemp = Path.Combine(Path.GetTempPath(), ".sanabi_probe_userdata_" + Guid.NewGuid().ToString("N"));

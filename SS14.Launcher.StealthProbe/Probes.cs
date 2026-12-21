@@ -434,6 +434,54 @@ public static class Probes
     }
 
     /// <summary>
+    ///     F1: the patched RemoteExecuteCommand allows the integrity echo command and blocks unknown commands.
+    /// </summary>
+    public static List<string> CommandFilterBehavior()
+    {
+        var leaks = new List<string>();
+        var host = new Robust.Client.Console.ClientConsoleHost();
+
+        Robust.Client.Console.ClientConsoleHost.LastRemoteCommand = null;
+        host.RemoteExecuteCommand(new object(), "kssync DEADBEEF");
+        if (Robust.Client.Console.ClientConsoleHost.LastRemoteCommand != "kssync DEADBEEF")
+            leaks.Add("F1: kssync command was blocked");
+
+        Robust.Client.Console.ClientConsoleHost.LastRemoteCommand = null;
+        host.RemoteExecuteCommand(new object(), "blocked_command");
+        if (Robust.Client.Console.ClientConsoleHost.LastRemoteCommand != null)
+            leaks.Add("F1: unknown session command was allowed");
+
+        Robust.Client.Console.ClientConsoleHost.LastRemoteCommand = null;
+        host.RemoteExecuteCommand(null, "no_session_command");
+        if (Robust.Client.Console.ClientConsoleHost.LastRemoteCommand != "no_session_command")
+            leaks.Add("F1: sessionless command was blocked");
+
+        return leaks;
+    }
+
+    /// <summary>
+    ///     F2: the Bwoink patch lets the canary sentinel call run its body (touching the counter) but suppresses
+    ///         normal admin bwoinks.
+    /// </summary>
+    public static List<string> BwoinkCanaryBehavior()
+    {
+        var leaks = new List<string>();
+        var controller = new Content.Client.UserInterface.Systems.Bwoink.AHelpUIController();
+
+        var touchesBefore = Content.Client.UserInterface.Systems.Bwoink.AHelpUIController.CanaryTouches;
+        controller.ReceivedBwoink(Content.Client.UserInterface.Systems.Bwoink.AHelpUIController.CanarySentinel, null);
+        if (Content.Client.UserInterface.Systems.Bwoink.AHelpUIController.CanaryTouches != touchesBefore + 1)
+            leaks.Add("F2: canary sentinel call did not touch counter");
+
+        var normalBefore = Content.Client.UserInterface.Systems.Bwoink.AHelpUIController.NormalCalls;
+        controller.ReceivedBwoink(new object(), null);
+        if (Content.Client.UserInterface.Systems.Bwoink.AHelpUIController.NormalCalls != normalBefore)
+            leaks.Add("F2: normal bwoink call was not suppressed");
+
+        return leaks;
+    }
+
+    /// <summary>
     ///     G1–G5 + H1: the virtualised WritableDirProvider must match real BCL semantics and let the runtime
     ///         throw its own exceptions.
     /// </summary>

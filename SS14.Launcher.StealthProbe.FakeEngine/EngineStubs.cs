@@ -7,6 +7,46 @@ using System.Text;
 // could not, with no real engine present). They carry no behaviour of their own beyond simple engine-like
 // semantics: they expose lists the harness fills and the getters/methods the hooks are applied to.
 
+namespace Robust.Client.Console
+{
+    /// <summary>Stub of the client console host for the RCE-tripwire behavioural probe (F1).</summary>
+    public class ClientConsoleHost
+    {
+        public static string? LastRemoteCommand;
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        public void RemoteExecuteCommand(object? session, string command)
+        {
+            LastRemoteCommand = command;
+        }
+    }
+}
+
+namespace Content.Client.UserInterface.Systems.Bwoink
+{
+    /// <summary>Stub of AHelpUIController for the self-call canary behavioural probe (F2).</summary>
+    public class AHelpUIController
+    {
+        private static readonly object KsIntegritySentinel = new();
+
+        public static object CanarySentinel => KsIntegritySentinel;
+        public static int CanaryTouches;
+        public static int NormalCalls;
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        public void ReceivedBwoink(object? sender, object? message)
+        {
+            if (ReferenceEquals(sender, KsIntegritySentinel))
+            {
+                CanaryTouches++;
+                return;
+            }
+
+            NormalCalls++;
+        }
+    }
+}
+
 namespace Robust.Shared.Reflection
 {
     /// <summary>
