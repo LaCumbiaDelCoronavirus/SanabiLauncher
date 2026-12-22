@@ -19,27 +19,47 @@ internal class Program
 
     private readonly IFileApi _fileApi;
 
-    // Sanabi is invoked purely by reflection so this assembly keeps no compile-time reference to
-    // Sanabi.Framework — nothing names the fork in SS14.Loader.dll's metadata. See Sanabi.Framework's
-    // SanabiLoaderEntry for the methods called here.
-    private static readonly Lazy<Type> SanabiEntryType = new(() =>
+    // The fork is invoked purely by reflection, so this assembly keeps no compile-time reference to it — no
+    // AssemblyRef betrays the fork. The fork's assembly/type names are NOT written as string literals either:
+    // they are assembled from char data at runtime (see EntryAssemblyFileName/EntryTypeName), so a `strings` or
+    // memory scan of this "vanilla" loader — the realistic threat, since a content sandbox escape runs arbitrary
+    // code in this very process — finds nothing fork-shaped. Member names here are kept neutral for the same reason.
+    // The assembled names' correctness is pinned by SanabiLoaderNameObfuscationTest (a typo would silently drop
+    // every patch and run the game vanilla).
+    private static readonly Lazy<Type> EntryType = new(() =>
     {
-        var dir = Path.GetDirectoryName(typeof(Program).Assembly.Location)!;
-        var assembly = AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.Combine(dir, "Sanabi.Framework.dll"));
-        return assembly.GetType("Sanabi.Framework.Bootstrap.SanabiLoaderEntry", throwOnError: true)!;
+        // The fork assemblies are embedded in this loader as XOR-masked resources (pk0 = the fork, pk1 = its
+        // Harmony dependency), not shipped as loose files or listed in deps.json — so an on-disk `ls`/deps scan,
+        // a /proc/self/maps file-mapping, and a `strings` of the loader all find nothing fork-shaped. Load the
+        // dependency first so it's in the default context when the fork's code first reaches for it, then the fork.
+        LoadPackedAssembly("pk1");
+        var assembly = LoadPackedAssembly("pk0");
+        return assembly.GetType(ForkNaming.EntryTypeName(), throwOnError: true)!;
     });
 
-    private static IDisposable InstallSanabiHooks(Assembly clientAssembly, Assembly sharedAssembly, string robustPath)
-        => (IDisposable)SanabiEntryType.Value
+    private static Assembly LoadPackedAssembly(string resourceName)
+    {
+        using var resource = typeof(Program).Assembly.GetManifestResourceStream(resourceName)
+            ?? throw new InvalidOperationException($"Packed resource '{resourceName}' is missing from the loader.");
+
+        var bytes = new byte[resource.Length];
+        resource.ReadExactly(bytes);
+
+        using var decoded = new MemoryStream(PackCrypto.Transform(bytes), writable: false);
+        return AssemblyLoadContext.Default.LoadFromStream(decoded);
+    }
+
+    private static IDisposable InstallHooks(Assembly clientAssembly, Assembly sharedAssembly, string robustPath)
+        => (IDisposable)EntryType.Value
             .GetMethod("InstallEngineHooks")!
             .Invoke(null, [clientAssembly, sharedAssembly, robustPath])!;
 
-    private static void SanabiReportCrash(string? stage, Exception ex)
+    private static void ReportCrashToLauncher(string? stage, Exception ex)
     {
-        // Mirror Sanabi's best-effort contract: never let crash reporting mask the original crash.
+        // Mirror the best-effort contract: never let crash reporting mask the original crash.
         try
         {
-            SanabiEntryType.Value.GetMethod("ReportCrash")!.Invoke(null, [stage, ex]);
+            EntryType.Value.GetMethod("ReportCrash")!.Invoke(null, [stage, ex]);
         }
         catch (Exception reportEx)
         {
@@ -92,14 +112,14 @@ internal class Program
         if (!TryGetLoader(clientAssembly, out var loader))
             return false;
 
-        IDisposable sanabiHandle;
+        IDisposable hooksHandle;
         try
         {
-            sanabiHandle = InstallSanabiHooks(clientAssembly, sharedEngineAssembly, _robustPath);
+            hooksHandle = InstallHooks(clientAssembly, sharedEngineAssembly, _robustPath);
         }
         catch (Exception ex)
         {
-            SanabiReportCrash("engine hook installation", ex);
+            ReportCrashToLauncher("engine hook installation", ex);
             throw;
         }
 
@@ -152,12 +172,12 @@ internal class Program
         }
         catch (Exception ex)
         {
-            SanabiReportCrash("loader main", ex);
+            ReportCrashToLauncher("loader main", ex);
             throw;
         }
         finally
         {
-            sanabiHandle.Dispose();
+            hooksHandle.Dispose();
 
             contentApi?.Dispose();
             overlayApi?.Dispose();

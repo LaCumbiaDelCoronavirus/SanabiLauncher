@@ -360,7 +360,7 @@ public sealed class DataManager : ReactiveObject
 
         OnSpoofedFingerprintRegenerated?.Invoke();
 
-        Log.Information($"НАШ fingerprint: {SpoofedFingerprint}");
+        Log.Debug("Spoofed fingerprint regenerated: {Fingerprint}", SpoofedFingerprint);
     }
 
     /// <summary>

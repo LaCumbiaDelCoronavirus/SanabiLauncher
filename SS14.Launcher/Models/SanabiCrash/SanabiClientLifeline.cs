@@ -46,7 +46,9 @@ public sealed class SanabiClientLifeline : IDisposable
 
     public SanabiClientLifeline(string? pipeName = null)
     {
-        PipeName = pipeName ?? $"sanabi{Guid.NewGuid():N}";
+        // Bare random GUID, no fork prefix: the game holds this pipe open for its whole life, so an in-process
+        //     adversary enumerating /proc/self/fd (or the pipe namespace) must not see a fork marker on it.
+        PipeName = pipeName ?? Guid.NewGuid().ToString("N");
         Completed = RunAsync();
     }
 

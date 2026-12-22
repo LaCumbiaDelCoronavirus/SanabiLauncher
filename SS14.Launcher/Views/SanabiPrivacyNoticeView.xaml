@@ -1,0 +1,25 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:loc="clr-namespace:SS14.Launcher.Localization"
+             mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="450"
+             x:Class="SS14.Launcher.Views.SanabiPrivacyNoticeView"
+             HorizontalAlignment="Center" VerticalAlignment="Center">
+  <Border Background="#1F1B24" BorderBrush="#FFB300" BorderThickness="2" CornerRadius="6"
+          Padding="24" MaxWidth="560">
+    <DockPanel>
+      <TextBlock DockPanel.Dock="Top" HorizontalAlignment="Center" Classes="NanoHeadingMedium"
+                 Foreground="#FFB300" TextWrapping="Wrap" TextAlignment="Center"
+                 Text="{loc:Loc sanabi-privacy-notice-title}" />
+
+      <Button Name="OkButton" DockPanel.Dock="Bottom" MinWidth="120" Margin="0,16,0,0"
+              HorizontalAlignment="Center" Command="{Binding Ok}"
+              Content="{loc:Loc sanabi-privacy-notice-ok}" />
+
+      <ScrollViewer MaxHeight="360" Margin="0,16,0,0" HorizontalScrollBarVisibility="Disabled">
+        <TextBlock TextWrapping="Wrap" Text="{loc:Loc sanabi-privacy-notice-body}" />
+      </ScrollViewer>
+    </DockPanel>
+  </Border>
+</UserControl>

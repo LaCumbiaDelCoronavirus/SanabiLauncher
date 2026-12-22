@@ -60,6 +60,14 @@ public sealed class SanabiConfig
     ///         <c>Connector</c>, so simultaneous clients can't answer for each other.
     /// </summary>
     public string? LifelinePipeName { get; set; }
+
+    /// <summary>
+    ///     Per-launch random name of the pipe the game reports an unhandled crash on (see
+    ///         <see cref="Game.Managers.IpcManager.RunStringPipeServer"/>). Set by the launcher's <c>Connector</c>;
+    ///         random (not a fixed constant) so that pipe/fd enumeration from inside the game process finds no
+    ///         stable fork signature. Null means crash reporting is unavailable for this launch (best-effort).
+    /// </summary>
+    public string? CrashPipeName { get; set; }
 }
 
 public static class SanabiConfigExtensions

@@ -7,6 +7,7 @@
 
   <ItemGroup>
     <PackageReference Include="nunit"/>
+    <PackageReference Include="Serilog"/>
     <PackageReference Include="NUnit.Analyzers"/>
     <PackageReference Include="NUnit3TestAdapter"/>
     <PackageReference Include="Microsoft.NET.Test.Sdk"/>
@@ -26,6 +27,15 @@
     its types here). ReferenceOutputAssembly=false builds it first so the DLL is present to read.
     -->
     <ProjectReference Include="..\SS14.Loader\SS14.Loader.csproj" ReferenceOutputAssembly="false"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <!--
+    Compile the loader's fork-name obfuscation into the test too, so SanabiLoaderNameObfuscationTest validates the
+    exact source the loader runs without loading SS14.Loader (whose module initializer has side effects).
+    -->
+    <Compile Include="..\SS14.Loader\ForkNaming.cs" Link="ForkNaming.cs"/>
+    <Compile Include="..\SS14.Loader\PackCrypto.cs" Link="PackCrypto.cs"/>
   </ItemGroup>
 
 </Project>

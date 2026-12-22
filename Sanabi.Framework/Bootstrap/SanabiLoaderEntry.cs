@@ -36,7 +36,7 @@ public static class SanabiLoaderEntry
         AssemblyManager.Assemblies["Robust.Shared"] = sharedAssembly;
 
         // Wait until properly connected: receive the per-process config from the launcher over the pipe.
-        SanabiConfig.ProcessConfig = IpcManager.RunObjectPipeClient(IpcManager.SanabiIpcName, SanabiJsonContext.Default.SanabiConfig);
+        SanabiConfig.ProcessConfig = IpcManager.RunObjectPipeClient(IpcManager.ConfigPipeName, SanabiJsonContext.Default.SanabiConfig);
 
         ConnectLifeline(SanabiConfig.ProcessConfig.LifelinePipeName);
 
@@ -92,7 +92,12 @@ public static class SanabiLoaderEntry
         {
             var report = $"Crash at {DateTime.Now:yyyy-MM-dd HH:mm:ss}{(stage is { } ? $" during stage '{stage}'" : "")}\n\n{ex}";
             Console.WriteLine(report);
-            IpcManager.RunStringPipeClient(IpcManager.SanabiCrashIpcName, report);
+
+            // The crash pipe name is per-launch random, delivered in the config. If the config never arrived (a
+            //     crash before/at the config read), there's no name to report on — best-effort, so just skip.
+            var crashPipeName = SanabiConfig.ProcessConfig.CrashPipeName;
+            if (!string.IsNullOrEmpty(crashPipeName))
+                IpcManager.RunStringPipeClient(crashPipeName, report);
         }
         catch (Exception reportEx)
         {

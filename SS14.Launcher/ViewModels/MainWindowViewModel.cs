@@ -103,6 +103,10 @@ public sealed class MainWindowViewModel : ViewModelBase, IErrorOverlayOwner
             .Subscribe(_ => this.RaisePropertyChanged(nameof(HasChangelogEntries)));
         this.WhenAnyValue(x => x.ChangelogMediaSource)
             .Subscribe(_ => this.RaisePropertyChanged(nameof(HasChangelogMedia)));
+
+        // Show the privacy notice once, on first launch, before anything else grabs the user's attention.
+        if (!_cfg.GetCVar(SanabiCVars.PrivacyNoticeAcknowledged))
+            OverlayViewModel = new SanabiPrivacyNoticeViewModel(this, _cfg);
     }
 
     [Reactive] public bool FancyBackgroundEnabled { get; set; }
@@ -191,6 +195,10 @@ public sealed class MainWindowViewModel : ViewModelBase, IErrorOverlayOwner
         BusyTask = _loc.GetString("main-window-busy-endpoint-init");
 
         var launcherInfo = Locator.Current.GetRequiredService<LauncherInfoManager>();
+
+        // Right before the fork loads its own launcher info, replay the vanilla launcher's startup info.json
+        // request (discarded) so the fork isn't missing it on the wire. Opt-out: SanabiCVars.MimicUpstreamRequests.
+        Locator.Current.GetRequiredService<SanabiUpstreamMimicry>().FireStartupRequestsInBackground();
 
         launcherInfo.Initialize();
 

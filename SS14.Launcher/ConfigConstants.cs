@@ -75,8 +75,22 @@ public static class ConfigConstants
     // TODO: Take this from Cache-Control header responses instead.
     public static readonly TimeSpan RobustManifestCacheTime = TimeSpan.FromMinutes(15);
 
-    // TOP 10 DEPENDENCIES
-    public static readonly UrlFallbackSet UrlLauncherInfo = new(["https://game.klovnstation.org/sanabi/launcher-info.json"]);
+    // Fetched once at startup, mirroring upstream's own launcher-info fetch (upstream hits
+    //     central.spacestation14.io). Self-hosted on a game-infrastructure domain so the request blends with
+    //     ordinary launcher traffic instead of standing out (the way a pastebin.com hit would) to an on-path
+    //     observer, and it always goes through the shared proxy-gated HttpClient. Overridable via
+    //     SS14_LAUNCHER_OVERRIDE_LAUNCHER_INFO (see GetLauncherInfoUrl) for anyone who wants to point it at their
+    //     own mirror.
+    public static readonly UrlFallbackSet UrlLauncherInfo = GetLauncherInfoUrl();
+
+    private static UrlFallbackSet GetLauncherInfoUrl()
+    {
+        var envOverride = Environment.GetEnvironmentVariable("SS14_LAUNCHER_OVERRIDE_LAUNCHER_INFO");
+        if (!string.IsNullOrEmpty(envOverride))
+            return new UrlFallbackSet([envOverride]);
+
+        return new UrlFallbackSet(["https://game.klovnstation.org/sanabi/launcher-info.json"]);
+    }
 
     /// <summary>
     ///     The manifests only name the main CDN, but the fallback one has the same files.

@@ -171,9 +171,9 @@ public static class SanabiCrashReportBuilder
     /// </summary>
     public static string Redact(string text, IEnumerable<string> secrets)
     {
-        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        if (!string.IsNullOrEmpty(home))
-            text = text.Replace(home, "~", StringComparison.OrdinalIgnoreCase);
+        // Home goes first (it usually contains the OS username); shared with the launcher-log scrubber so both
+        // artifacts collapse user paths identically.
+        text = SanabiLogScrubber.CollapseUserPaths(text);
 
         foreach (var secret in secrets.Where(s => s.Length >= MinSecretLength).OrderByDescending(s => s.Length))
         {

@@ -219,3 +219,23 @@ connecting-status-reconnecting = Connection lost, retrying… Nothing downloaded
 connecting-background = Hide
 connecting-background-tooltip = Keep downloading in the background. The game starts on its own once it's done.
 connecting-banner-tooltip = Click to show the connection window.
+
+## First-launch privacy notice (SanabiPrivacyNoticeView)
+
+sanabi-privacy-notice-title = ⚠  READ THIS: YOUR PRIVACY  ⚠
+sanabi-privacy-notice-ok = I understand
+
+sanabi-privacy-notice-body =
+    SanabiLauncher is built to protect your privacy AND to look like the normal Space Station 14 launcher on the network, so game servers can't tell you apart from a vanilla player.
+
+    Out of the box it already protects you: it reports the same version string as the vanilla launcher, can spoof your hardware ID and launcher fingerprint, routes traffic through fail-closed proxy profiles (never a direct connection when a proxy is down), never pings servers, and removes your username and identifiers from the logs you might share for support.
+
+    FOR MAXIMUM PRIVACY — at the cost of looking LESS like the vanilla launcher, which can make the fork EASIER to detect — you can:
+      • Pick a Proxy profile in the Proxy tab so game servers never see your real IP.
+      • Turn on fingerprint spoofing and stop sending your HWID.
+      • Start on the login menu so nothing is contacted until you choose.
+      • Turn off "mimic upstream requests" so the launcher stops making the extra request that only exists to look vanilla.
+
+    Every lock-down trades blending-in for privacy: the more vanilla behaviour you switch off, the more your launcher stands out as a fork. Only you can judge that trade-off for the servers you play on.
+
+    The full list of privacy settings — including advanced, config-only ones — is in the Readme's Privacy section. You will only see this notice once.

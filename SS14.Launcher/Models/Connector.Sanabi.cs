@@ -80,6 +80,9 @@ public partial class Connector
         public TimeSpan Runtime => _runtime.Elapsed;
 
         public SanabiClientLifeline Lifeline { get; } = new();
+
+        // Per-launch random crash-report pipe name (no fork marker), handed to the game over the config pipe.
+        public string CrashPipeName { get; } = Guid.NewGuid().ToString("N");
         public CancellationTokenSource ConfigPipeCancel { get; } = new();
         public CancellationTokenSource CrashPipeCancel { get; } = new();
         public Task<string?>? CrashReport { get; set; }
@@ -111,20 +114,21 @@ public partial class Connector
         var sanabiConfig = new SanabiConfig().Configure(_cfg);
         sanabiConfig.GameProxy = gameProxy;
         sanabiConfig.LifelinePipeName = session.Lifeline.PipeName;
+        sanabiConfig.CrashPipeName = session.CrashPipeName;
 
         if (patchRunLevelOverride is { } patchRunLevel)
             sanabiConfig.PatchRunLevel = patchRunLevel;
 
         _ = ServeConfigAsync(sanabiConfig, session.ConfigPipeCancel.Token);
 
-        session.CrashReport = IpcManager.RunStringPipeServer(IpcManager.SanabiCrashIpcName, session.CrashPipeCancel.Token);
+        session.CrashReport = IpcManager.RunStringPipeServer(session.CrashPipeName, session.CrashPipeCancel.Token);
     }
 
     private static async Task ServeConfigAsync(SanabiConfig config, CancellationToken cancel)
     {
         try
         {
-            await IpcManager.RunObjectPipeServer(IpcManager.SanabiIpcName, config, SanabiJsonContext.Default.SanabiConfig, cancel);
+            await IpcManager.RunObjectPipeServer(IpcManager.ConfigPipeName, config, SanabiJsonContext.Default.SanabiConfig, cancel);
         }
         catch (OperationCanceledException)
         {

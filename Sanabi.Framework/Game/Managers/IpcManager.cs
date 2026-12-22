@@ -10,8 +10,12 @@ namespace Sanabi.Framework.Game.Managers;
 /// </summary>
 public static class IpcManager
 {
-    public const string SanabiIpcName = "sanabiss14launcheripc";
-    public const string SanabiCrashIpcName = "sanabiss14launchercrashipc";
+    // Fixed bootstrap pipe the game connects to for its SanabiConfig. This one CAN'T be randomised: it is the
+    //     channel over which the per-launch pipe names (crash, lifeline) themselves arrive, so both processes must
+    //     know it a priori. It is named neutrally (no fork marker) so that pipe/fd enumeration from inside the game
+    //     process — the realistic threat, since a content sandbox escape runs arbitrary code there — finds nothing
+    //     fork-shaped. The crash and lifeline pipes are per-launch random names carried in SanabiConfig.
+    public const string ConfigPipeName = "ss14launcherbridge";
 
     /// <summary>
     ///     How long the game waits for the launcher's config pipe. Failing is better than hanging forever with no

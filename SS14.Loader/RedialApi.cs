@@ -27,7 +27,8 @@ internal sealed class RedialApi : IRedialApi
         "SS14_DISABLE_SIGNING",
         "SS14_LAUNCHER_PATH",
         "SS14_LOG_CLIENT",
-        "HARMONY_DEBUG",
+        // Built at runtime (not a literal) so "HARMONY" doesn't sit in this loader's string table.
+        ForkNaming.RedialScrubEnvName(),
 
         // CoreCLR tracing (test launches set these; must not leak into the redialled launcher/game).
         "COREHOST_TRACE",

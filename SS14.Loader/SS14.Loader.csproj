@@ -17,8 +17,19 @@
     <InformationalVersion>0.40.4</InformationalVersion>
   </PropertyGroup>
 
-  <!-- Scrub the dev checkout path out of the PDB / stack frames, exactly like Sanabi.Framework does, since
-       this assembly is NOT hidden and its frames/Location are visible to the game. -->
+  <!--
+  No PDB, in any config. This assembly is NOT hidden and ships into the game process, where a content-sandbox-escape
+  adversary can read files next to it and the assembly's own debug directory. A PDB leaks the dev checkout path (the
+  repo name "SanabiLauncher"), a reference to "Sanabi.Framework.dll", and source paths of linked sibling files that
+  PathMap doesn't cover. It's a tiny reflection shim, so dropping symbols costs almost nothing (exceptions still
+  carry method names, just not line numbers). This also removes the only remaining fork-shaped string the Debug
+  build leaked. PathMap/EnableSourceLink are kept for the (now symbol-free) Release build as belt-and-suspenders.
+  -->
+  <PropertyGroup>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
+
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">
     <PathMap>$(MSBuildProjectDirectory)=SS14.Loader</PathMap>
     <EnableSourceLink>false</EnableSourceLink>
@@ -32,10 +43,66 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="../Sanabi.Framework/Sanabi.Framework.csproj" />
+    <!--
+    Private="false": build the fork but DON'T copy it to the loader's output or list it in deps.json. The fork
+    (and its Harmony dependency) are instead embedded as XOR-masked resources (see PackForkAssemblies below) and
+    loaded from memory at runtime, so a content-sandbox-escape adversary running in the game process finds no fork
+    file on disk, no fork entry in deps.json, and no fork DLL file-mapped in /proc/self/maps.
+    -->
+    <ProjectReference Include="../Sanabi.Framework/Sanabi.Framework.csproj" Private="false" />
     <ProjectReference Include="../SS14.Common/SS14.Common.csproj" />
     <ProjectReference Include="../Robust.LoaderApi/Robust.LoaderApi/Robust.LoaderApi.csproj" />
   </ItemGroup>
+
+  <!--
+  Embed the fork + its Harmony dependency into this loader as XOR-masked resources (pk0 = fork, pk1 = Harmony).
+  Runs after references resolve (ResolveReferences) and before compilation so the resources make it into the
+  assembly. Both DLLs are sourced from the resolved reference paths (@(ReferencePath)): the fork from its
+  Private="false" ProjectReference, and 0Harmony from the loader's own compile-only (ExcludeAssets="runtime")
+  Lib.Harmony reference — neither is copied to the loader output. The XOR mask must match SS14.Loader/PackCrypto.cs;
+  SanabiPackedAssemblyTest round-trips the whole embed/decode/load path.
+  -->
+  <UsingTask TaskName="XorFile" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Source ParameterType="System.String" Required="true" />
+      <Destination ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var mask = new byte[] { 0x5A, 0xA5, 0x3C, 0xC3, 0x17, 0x71, 0x8E, 0xE8, 0x2D, 0xD2, 0x4B, 0xB4, 0x69, 0x96, 0x0F, 0xF0 };
+        var data = System.IO.File.ReadAllBytes(Source);
+        for (int i = 0; i < data.Length; i++) data[i] ^= mask[i % mask.Length];
+        System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Destination));
+        System.IO.File.WriteAllBytes(Destination, data);
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <!-- Declared statically so the resource pipeline sees them; the files themselves are produced by
+       PackForkAssemblies before compilation reads them. -->
+  <ItemGroup>
+    <EmbeddedResource Include="$(IntermediateOutputPath)pack\pk0" LogicalName="pk0" Visible="false" />
+    <EmbeddedResource Include="$(IntermediateOutputPath)pack\pk1" LogicalName="pk1" Visible="false" />
+  </ItemGroup>
+
+  <Target Name="PackForkAssemblies"
+          DependsOnTargets="ResolveReferences"
+          BeforeTargets="PrepareResources;BeforeCompile"
+          Condition="'$(DesignTimeBuild)' != 'true'"
+          Inputs="@(ReferencePath)"
+          Outputs="$(IntermediateOutputPath)pack\pk0;$(IntermediateOutputPath)pack\pk1">
+    <PropertyGroup>
+      <_ForkDll>@(ReferencePath->WithMetadataValue('FileName', 'Sanabi.Framework'))</_ForkDll>
+      <_HarmonyDll>@(ReferencePath->WithMetadataValue('FileName', '0Harmony'))</_HarmonyDll>
+      <_PackDir>$(IntermediateOutputPath)pack\</_PackDir>
+    </PropertyGroup>
+
+    <Error Condition="!Exists('$(_ForkDll)')" Text="PackForkAssemblies: fork assembly not resolved from references (_ForkDll='$(_ForkDll)')." />
+    <Error Condition="!Exists('$(_HarmonyDll)')" Text="PackForkAssemblies: Harmony not resolved from references (_HarmonyDll='$(_HarmonyDll)')." />
+
+    <XorFile Source="$(_ForkDll)" Destination="$(_PackDir)pk0" />
+    <XorFile Source="$(_HarmonyDll)" Destination="$(_PackDir)pk1" />
+  </Target>
 
   <ItemGroup>
     <!-- I'm not making a new shared project for a single enum. -->
@@ -49,6 +116,12 @@
     <PackageReference Include="Microsoft.Data.Sqlite.Core" />
     <PackageReference Include="SQLitePCLRaw.provider.sqlite3" Condition="'$(UseSystemSqlite)' == 'True'" />
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Condition="'$(UseSystemSqlite)' != 'True'" />
+    <!--
+    Compile-only reference to Harmony, purely so PackForkAssemblies can locate 0Harmony.dll (via ReferencePath) to
+    embed it. ExcludeAssets="runtime" keeps it out of the loader's output and deps.json — the loader uses no Harmony
+    type, so no AssemblyRef is emitted; the real 0Harmony is the embedded masked resource.
+    -->
+    <PackageReference Include="Lib.Harmony" ExcludeAssets="runtime" />
     <PackageReference Include="NSec.Cryptography" />
     <!-- Add libsodium to control version, SpaceWizards.Sodium's dependency is behind -->
     <PackageReference Include="libsodium" />

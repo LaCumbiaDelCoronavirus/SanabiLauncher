@@ -6,6 +6,44 @@ SanabiLauncher is a fork of the launcher for SS14.
 
 It is a product of **Sanabi**, a top player of the Sosaka MIC (military-industrial complex): forged in the foundries of the Sosaka war machine, battle-tested on live servers, and shipped with the one rule every MIC contractor lives by: if it can't be quietly patched into the game, it isn't finished yet.
 
+# 🔒 Privacy — READ THIS
+
+SanabiLauncher has two goals that pull against each other:
+
+1. **Protect your privacy** — minimise what you reveal to game servers, the hub, and anyone on your network.
+2. **Look exactly like the vanilla [SS14.Launcher](https://github.com/space-wizards/SS14.Launcher)** on the wire — so a server can't tell you are running a fork.
+
+The defaults aim for *both at once*. **Locking things down further almost always makes you more private but *less* like vanilla — i.e. easier to flag as a fork.** Only you can judge that trade-off for the servers you play on. This section is the complete list; the launcher also shows a short version once, on first launch.
+
+### What protects you already, out of the box
+
+- **Vanilla network identity** — the User-Agent reports upstream's version string (`SS14.Launcher/0.40.4.0`), never the fork's, on every request that reaches a game server.
+- **No server pings** — launcher-side probing of game servers before you connect is permanently removed, not merely disabled.
+- **Fail-closed proxy** — while a proxy profile is selected, nothing connects unless its proxies pass a probe; there is no silent fall-back to a direct connection, and hostnames are never resolved locally when a proxy is active.
+- **Request pattern matches vanilla** — the launcher deliberately issues the same startup request the vanilla launcher makes but that the fork otherwise wouldn't (upstream's `info.json`), so it isn't flagged by a *missing* request. Opt-out: `MimicUpstreamRequests`.
+- **Log hygiene** — the persistent launcher log (the file you hand over for support) has your home directory collapsed to `~` (removing your OS username) and, by default, your server/hub addresses and launcher fingerprint redacted. Crash reports are redacted the same way.
+- **Tight at-rest permissions** — on Linux/macOS the data directory (which holds your auth tokens, launcher fingerprint, HWID seed and proxy credentials) is locked to your user only (`0700`), so other local accounts can't read it.
+
+### Maximising privacy (and increasing detectability)
+
+| Setting | Where | Effect | Detectability cost |
+| --- | --- | --- | --- |
+| **Pick a proxy profile** | Proxy tab (per account) | Game servers never see your real IP; game UDP is relayed too | Low–medium (depends on proxy) |
+| **Spoof launcher fingerprint** | `SpoofFingerprint` | Randomises the `SS14-Launcher-Fingerprint` header per launch | Low |
+| **Stop sending the fingerprint** | `PassFingerprint` = off | Omits the header entirely | Medium — vanilla always sends it |
+| **HWID spoof patch + account seed** | Sanabi tab (`HwidPatchEnabled`), per-account seed | Presents a stable-but-fake hardware ID | — (in-game) |
+| **Don't send HWID** | `AllowHwid` = off | Withholds the HWID from servers that ask | Medium |
+| **Start on the login menu** | `StartOnLoginMenu` | No hub/server/API call until you choose | Low |
+| **Disable upstream mimicry** | `MimicUpstreamRequests` = off | One fewer request… | **Raises** detectability — now missing a vanilla request |
+| **Keep logs redacted** | `RedactLauncherLogs` (default on) | Keeps IDs/addresses out of shared logs | None (local only) |
+
+Settings shown as a `CVarName` live in the launcher's config DB (`settings.db`); the ones with a tab are in the UI. Advanced redirects via environment variables:
+
+- `SS14_LAUNCHER_OVERRIDE_LAUNCHER_INFO` — point the launcher-info fetch at your own mirror.
+- `SS14_LAUNCHER_OVERRIDE_AUTH` — use a different auth server.
+
+> **The honest caveat:** perfect indistinguishability from vanilla is not achievable — the fork self-hosts its launcher-info on a game-infrastructure domain rather than upstream's, and any custom hub/proxy you add is, by definition, not something vanilla does. Route what you can through a proxy, and decide per server how much blending-in you are willing to trade for privacy.
+
 # Installation Guide
 
 1. [Head to the installation link](https://github.com/LaCumbiaDelCoronavirus/SanabiLauncher/releases/latest)

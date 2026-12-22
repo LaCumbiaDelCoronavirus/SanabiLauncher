@@ -74,6 +74,33 @@ public static partial class SanabiCVars
     /// </summary>
     public static readonly CVarDef<bool> EnableStockHub = CVarDef.Create("EnableStockHub", true);
 
+    /// <summary>
+    ///     Scrub network/identity details (server + hub addresses, resolved hosts, the launcher fingerprint, login
+    ///         identifiers) out of the persistent launcher log on disk — the file a user is most likely to hand to
+    ///         someone for support. The user's home directory is always collapsed to <c>~</c> regardless of this
+    ///         setting (that only strips the OS username and never hides a path's structure), so turning this off
+    ///         restores addresses/fingerprints but still never leaks the username. Leave on unless you are debugging
+    ///         a connection problem where the real addresses matter. Launcher-UI-process only; never sent to the game.
+    /// </summary>
+    public static readonly CVarDef<bool> RedactLauncherLogs = CVarDef.Create("RedactLauncherLogs", true);
+
+    /// <summary>
+    ///     Deliberately issue, at startup, the requests the vanilla upstream launcher issues but that the fork
+    ///         otherwise would not (chiefly upstream's <c>launcher-data.cdn.spacestation14.com/info.json</c> — every
+    ///         other endpoint already matches upstream). The responses are discarded; the point is purely that an
+    ///         on-path observer can't flag the fork by a <i>missing</i> vanilla request. Goes through the shared
+    ///         proxy-gated HttpClient like all other launcher traffic. Opt-out: turning this off is marginally more
+    ///         private (one fewer request) but makes the launcher's request pattern diverge from vanilla.
+    ///         Launcher-UI-process only.
+    /// </summary>
+    public static readonly CVarDef<bool> MimicUpstreamRequests = CVarDef.Create("MimicUpstreamRequests", true);
+
+    /// <summary>
+    ///     Set once the user has seen the first-launch privacy notice, so it is shown exactly once. Launcher-UI
+    ///         state only; never sent to the game.
+    /// </summary>
+    public static readonly CVarDef<bool> PrivacyNoticeAcknowledged = CVarDef.Create("PrivacyNoticeAcknowledged", false);
+
     // Server-ping settings (PingServers / RandomiseServerPingQueryDelay) were PERMANENTLY REMOVED, not merely
     // disabled: launcher-side ICMP/probe traffic to game servers before connecting is a detection vector.
     // See SS14.Launcher.Models.ServerStatus.ServerStatusData for the full rationale. Do not add a toggle back.

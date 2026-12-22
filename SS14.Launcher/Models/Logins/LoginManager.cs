@@ -278,7 +278,7 @@ public sealed class LoginManager : ReactiveObject
 
         foreach (var authInfo in data.SupportedAuthServers!)
         {
-            Log.Warning($":!!!: AUTHAPI is being contacted with logininfo: {data.LoginInfo.Username}");
+            Log.Debug("Auth API is being contacted with login {login}", data.LoginInfo);
             if (data.LoginInfo.Token.ShouldRefresh())
             {
                 Log.Debug("Refreshing token for {login}", data.LoginInfo);

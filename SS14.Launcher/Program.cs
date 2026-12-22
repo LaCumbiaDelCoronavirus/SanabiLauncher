@@ -10,6 +10,7 @@ using Avalonia.Media;
 using Avalonia.ReactiveUI;
 using Microsoft.Win32;
 using Serilog;
+using Serilog.Formatting.Display;
 using Serilog.Sinks.SystemConsole.Themes;
 using Splat;
 using SS14.Launcher.Api;
@@ -95,15 +96,28 @@ internal static class Program
         cfg.Load();
         Locator.CurrentMutable.RegisterConstant(cfg);
 
+        // Load() has created settings.db (tokens, fingerprint, HWID seed, proxy credentials). Lock the data
+        // directories down to the current user before we write anything else, so nothing at rest is readable by
+        // other local accounts. No-op on Windows (profile ACLs) and best-effort otherwise.
+        SanabiDataProtection.Harden();
+
         CheckWindowsVersion();
         // Bad antivirus check disabled: I assume Avast/AVG fixed their shit.
         // CheckBadAntivirus();
         CheckWine(cfg);
 
+        // The file sink is the forensic artifact: it persists for days and is what a user hands over for support.
+        // Scrub it (user paths always; network/identity properties unless RedactLauncherLogs is turned off), while
+        // the console sink keeps full detail for live debugging. The template matches Serilog's file default.
+        const string fileOutputTemplate = "{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} [{Level:u3}] {Message:lj}{NewLine}{Exception}";
+        var scrubbedFileFormatter = new SanabiLogFileFormatter(
+            new MessageTemplateTextFormatter(fileOutputTemplate, formatProvider: null),
+            redactSensitiveValues: cfg.GetCVar(SanabiCVars.RedactLauncherLogs));
+
         Log.Logger = new LoggerConfiguration()
             .MinimumLevel.Is(cfg.GetCVar(CVars.LogLauncherVerbose) ? LogEventLevel.Verbose : LogEventLevel.Debug)
             .WriteTo.Console(theme: AnsiConsoleTheme.Sixteen)
-            .WriteTo.File(LauncherPaths.PathLauncherLog, rollingInterval: RollingInterval.Day, retainedFileCountLimit: 7, fileSizeLimitBytes: 100L * 1024 * 1024)
+            .WriteTo.File(scrubbedFileFormatter, LauncherPaths.PathLauncherLog, rollingInterval: RollingInterval.Day, retainedFileCountLimit: 7, fileSizeLimitBytes: 100L * 1024 * 1024)
             .CreateLogger();
 
         LauncherDiagnostics.LogDiagnostics();
@@ -235,7 +249,7 @@ internal static class Program
                 http.DefaultRequestHeaders.Add(ConfigConstants.LauncherFingerprintKey, cfg.DynamicFingerprint.ToString());
         }
 
-        Log.Information($"НАШ fingerprint: {cfg.DynamicFingerprint}");
+        Log.Debug("Launcher fingerprint resolved: {Fingerprint}", cfg.DynamicFingerprint);
 
         Locator.CurrentMutable.RegisterConstant(http);
 
@@ -265,6 +279,7 @@ internal static class Program
         locator.RegisterConstant(loginManager);
         locator.RegisterConstant(proxyManager);
         locator.RegisterConstant(launcherInfo);
+        locator.RegisterConstant(new SanabiUpstreamMimicry(http, cfg));
 
         CheckLauncherArchitecture(cfg, engineManager);
 

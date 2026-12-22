@@ -14,7 +14,21 @@
 
     <ItemGroup>
         <PackageReference Include="JetBrains.Annotations" />
-        <PackageReference Include="Lib.Harmony" />
+        <!--
+        PrivateAssets=all: the fork compiles against Harmony, but does NOT propagate 0Harmony as a runtime
+        dependency to consumers (the loader). The loader embeds 0Harmony as a masked resource and loads it from
+        memory, so it must not also ship as a loose file / deps.json entry — a Harmony DLL in the game process is
+        a fork tell. See PackForkAssemblies in SS14.Loader.csproj.
+
+        FORWARD-FRAGILITY WARNING: a side effect is that 0Harmony no longer flows into the SS14.Launcher (UI)
+        process either, which also references this assembly (for config/CVars/IPC). The launcher is currently safe
+        because no launcher-reachable code path JITs a Harmony-using member (the Game.Managers/Game.Patches types
+        are game-process-only; the launcher only touches IpcManager, SanabiConfig, CVars, and AssemblyLoadingManager's
+        pure-IO parts). If a future launcher UI path calls into a Harmony-referencing Sanabi method — or a type the
+        launcher instantiates gains a Harmony reference in its static ctor — it will throw FileNotFoundException(0Harmony)
+        at runtime, and neither the build nor the unit suite will catch it. Keep Harmony use out of launcher-reachable paths.
+        -->
+        <PackageReference Include="Lib.Harmony" PrivateAssets="all" />
 
         <!-- Required for BetterFullscreenPatch -->
         <!-- <PackageReference Include="SpaceWizards.Sdl" PrivateAssets="compile" /> -->
