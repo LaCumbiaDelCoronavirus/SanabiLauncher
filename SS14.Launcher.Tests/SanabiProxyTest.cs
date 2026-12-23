@@ -34,8 +34,7 @@ public sealed class SanabiProxyTest
             Endpoint(SanabiProxyProtocol.Socks5, proxy.Port, "user", "hunter2"), requireUdp: true, CancellationToken.None);
 
         Assert.That(error, Is.Null);
-        Assert.That(proxy.ConnectTargets, Does.Contain($"{SanabiGlobal.ProxyProbeHost}:{SanabiGlobal.ProxyProbePort}"),
-            "The probe should tunnel to the probe host by name, so the proxy (not us) resolves it.");
+        Assert.That(proxy.ConnectTargets, Is.Empty, "The probe must not make the proxy connect anywhere.");
     }
 
     [Test]
@@ -63,16 +62,6 @@ public sealed class SanabiProxyTest
     }
 
     [Test]
-    public async Task ProbeAcceptsDomainReplyOnConnectWithoutLeakingDns()
-    {
-        await using var proxy = new FakeSocks5Server { ReplyBoundDomain = "proxy-reply.invalid" };
-
-        // CONNECT does not need BND.ADDR; consuming a domain without resolving it is safe.
-        Assert.That(await SanabiProxyProbe.ProbeEndpointAsync(
-            Endpoint(SanabiProxyProtocol.Socks5, proxy.Port), requireUdp: false, CancellationToken.None), Is.Null);
-    }
-
-    [Test]
     public async Task ProbeRefusesDomainBoundAddressForUdpWithoutLeakingDns()
     {
         await using var proxy = new FakeSocks5Server { ReplyBoundDomain = "proxy-reply.invalid" };
@@ -83,35 +72,68 @@ public sealed class SanabiProxyTest
         Assert.That(error, Does.Contain("refusing local DNS resolution"));
     }
 
+    /// <summary>
+    ///     For everything but SOCKS5 the probe is a bare connection: no CONNECT, so no target.
+    /// </summary>
     [Test]
-    public async Task Socks4RefusesHostnamesInsteadOfResolvingLocally()
+    [TestCase(SanabiProxyProtocol.Http)]
+    [TestCase(SanabiProxyProtocol.Socks4a)]
+    public async Task ProbeSendsNothingToProxiesWithoutAHandshake(SanabiProxyProtocol protocol)
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var received = ReceiveAllAsync(listener);
+
+        var error = await SanabiProxyProbe.ProbeEndpointAsync(
+            Endpoint(protocol, ((IPEndPoint)listener.LocalEndpoint).Port, "user", "hunter2"),
+            requireUdp: false,
+            CancellationToken.None);
+
+        Assert.That(error, Is.Null);
+        Assert.That(await received.WaitAsync(Timeout), Is.Empty);
+    }
+
+    [Test]
+    public async Task ProbeOfAnHttpsProxyNeedsTls()
+    {
+        // Accepts the connection, but doesn't speak TLS.
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var answer = AnswerWithGarbageAsync(listener);
+
+        var error = await SanabiProxyProbe.ProbeEndpointAsync(
+            Endpoint(SanabiProxyProtocol.Https, ((IPEndPoint)listener.LocalEndpoint).Port),
+            requireUdp: false,
+            CancellationToken.None);
+        await answer.WaitAsync(Timeout);
+
+        Assert.That(error, Does.Contain("TLS handshake"));
+    }
+
+    /// <summary>
+    ///     .NET resolves target names itself for plain SOCKS4. The profile must fail its check, and a request must be
+    ///         refused before the handler even connects to the proxy. SOCKS4a is the control.
+    /// </summary>
+    [Test]
+    public async Task PlainSocks4IsRefusedForLauncherHttp()
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        var accepted = listener.AcceptTcpClientAsync();
 
-        var ex = Assert.ThrowsAsync<SanabiProxyException>(() =>
-            SanabiProxyClient.OpenTunnelAsync(
-                Endpoint(SanabiProxyProtocol.Socks4, port), "leak-check.invalid", 80, CancellationToken.None));
+        var socks4 = Endpoint(SanabiProxyProtocol.Socks4, port);
+        var socks4a = Endpoint(SanabiProxyProtocol.Socks4a, port);
 
-        Assert.That(ex!.Message, Does.Contain("without leaking DNS"));
-        // The client connected to the proxy but must not have started a SOCKS4 CONNECT with a locally resolved IP.
-        using var client = await accepted.WaitAsync(Timeout);
-        Assert.That(client.Client.Available, Is.Zero);
-    }
+        Assert.That(await SanabiProxyProbe.ProbeAsync(new SanabiProxyProfile { Launcher = socks4 }, CancellationToken.None),
+            Does.Contain("use SOCKS4a or SOCKS5"));
+        Assert.That(listener.Pending(), Is.False);
 
-    [Test]
-    public async Task ProbeHandlesHttpConnectAuthentication()
-    {
-        await using var proxy = new FakeHttpConnectProxy { RequiredUsername = "user", RequiredPassword = "hunter2" };
+        using var http = SanabiProxyHttp.CreateHttpClient(new StubGate { LauncherProxy = socks4 });
+        var ex = Assert.ThrowsAsync<SanabiProxyBlockedException>(() => http.GetAsync("http://127.0.0.1:9/"));
+        Assert.That(ex!.Message, Does.Contain("use SOCKS4a or SOCKS5"));
+        Assert.That(listener.Pending(), Is.False, "The refused request reached the proxy.");
 
-        Assert.That(await SanabiProxyProbe.ProbeEndpointAsync(
-            Endpoint(SanabiProxyProtocol.Http, proxy.Port, "user", "hunter2"), requireUdp: false, CancellationToken.None), Is.Null);
-
-        Assert.That(await SanabiProxyProbe.ProbeEndpointAsync(
-            Endpoint(SanabiProxyProtocol.Http, proxy.Port), requireUdp: false, CancellationToken.None),
-            Does.Contain("requires a username/password"));
+        Assert.That(await SanabiProxyProbe.ProbeAsync(new SanabiProxyProfile { Launcher = socks4a }, CancellationToken.None), Is.Null);
     }
 
     [Test]
@@ -329,6 +351,22 @@ public sealed class SanabiProxyTest
     }
 
     // HELPERS
+
+    private static async Task<byte[]> ReceiveAllAsync(TcpListener listener)
+    {
+        using var client = await listener.AcceptTcpClientAsync();
+        using var received = new MemoryStream();
+        await client.GetStream().CopyToAsync(received);
+        return received.ToArray();
+    }
+
+    private static async Task AnswerWithGarbageAsync(TcpListener listener)
+    {
+        using var client = await listener.AcceptTcpClientAsync();
+        var stream = client.GetStream();
+        await stream.ReadAtLeastAsync(new byte[1024], 1);
+        await stream.WriteAsync("HTTP/1.1 400 Bad Request\r\n\r\n"u8.ToArray());
+    }
 
     private static async Task<string> SendAndReceiveAsync(UdpClient client, IPEndPoint target, string message)
     {

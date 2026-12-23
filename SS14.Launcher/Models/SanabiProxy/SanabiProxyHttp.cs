@@ -129,6 +129,7 @@ internal sealed class SanabiProxyGuardHandler : DelegatingHandler
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         await _gate.EnsureTrafficAllowedAsync(cancellationToken).ConfigureAwait(false);
+        ThrowIfTargetsResolvedLocally(_gate.LauncherProxy);
 
         try
         {
@@ -144,6 +145,7 @@ internal sealed class SanabiProxyGuardHandler : DelegatingHandler
     protected override HttpResponseMessage Send(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         _gate.EnsureTrafficAllowedAsync(cancellationToken).AsTask().GetAwaiter().GetResult();
+        ThrowIfTargetsResolvedLocally(_gate.LauncherProxy);
 
         try
         {
@@ -154,6 +156,15 @@ internal sealed class SanabiProxyGuardHandler : DelegatingHandler
             _gate.ReportPossibleFailure();
             throw;
         }
+    }
+
+    /// <summary>
+    ///     The profile's check already fails for such a proxy; this holds even if that ever changes.
+    /// </summary>
+    private static void ThrowIfTargetsResolvedLocally(SanabiProxyEndpoint? proxy)
+    {
+        if (proxy is { ResolvesTargetsLocally: true })
+            throw new SanabiProxyBlockedException(proxy.DisplayString, SanabiProxyEndpoint.ResolvesTargetsLocallyReason);
     }
 
     private bool IsPossibleProxyFailure(HttpRequestException e)

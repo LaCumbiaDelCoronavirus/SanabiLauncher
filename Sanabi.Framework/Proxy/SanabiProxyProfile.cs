@@ -20,9 +20,8 @@ public enum SanabiProxyProtocol
     Https = 1,
 
     /// <summary>
-    ///     SOCKS4: TCP only, IPv4 only. Only IPv4-literal targets are supported; hostnames are refused rather than
-    ///         resolved locally, because a local DNS lookup would leak outside the proxy. Use SOCKS4a or SOCKS5 for
-    ///         hostnames.
+    ///     SOCKS4: TCP only, IPv4 only. It can't carry hostnames, so nothing is sent through it
+    ///         (see <see cref="SanabiProxyEndpoint.ResolvesTargetsLocally"/>). Use SOCKS4a or SOCKS5.
     /// </summary>
     Socks4 = 2,
 
@@ -58,6 +57,15 @@ public sealed class SanabiProxyEndpoint
     ///     Whether this protocol can carry UDP, which the game needs.
     /// </summary>
     public bool SupportsUdp => Protocol == SanabiProxyProtocol.Socks5;
+
+    /// <summary>
+    ///     Whether .NET's HTTP client would look target hostnames up itself for this protocol, telling the local
+    ///         DNS resolver what the proxy is meant to hide. Launcher HTTP must refuse such a proxy.
+    /// </summary>
+    public bool ResolvesTargetsLocally => Protocol == SanabiProxyProtocol.Socks4;
+
+    public const string ResolvesTargetsLocallyReason =
+        "SOCKS4 can't carry host names, so using it would leak DNS lookups outside the proxy; use SOCKS4a or SOCKS5";
 
     public string Scheme => GetScheme(Protocol);
 
