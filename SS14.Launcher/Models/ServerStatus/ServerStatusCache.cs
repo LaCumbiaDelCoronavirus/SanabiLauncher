@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
@@ -26,13 +27,7 @@ public sealed class ServerStatusCache : IServerSource
     public readonly HttpClient _http;
 
     /// <summary>
-    ///     GEEGG this is a hack to get the instance of this class to the view models without doing some sort of dependency injection or service locator.
-    ///     This is really only needed because the server entry view models need to be able to trigger info updates, and they get created before the home page view model, which is where we request the initial update.
-    ///     So we need to be able to trigger the initial update from the server entry view models, which means we need to be able to get the instance of this class from them, which means we need a static reference to it.
-    ///  At some point in the future we should probably refactor this to be less hacky, but for now this is fine. But really, we should refactor this to be less hacky. Anyway, this is the static instance of the server status cache.
-    /// Did you know that the server entry view models need to be able to trigger info updates? They do! They need to be able to trigger info updates so that when you click on a server, it can fetch the info for that server and display it in the UI. And that's why we need this static instance. It's all connected, you see.
-    /// ONe day, we will refactor this to be less hacky. But for now, this is how we do it. He opened a case after this. Ohnepixel#0001: "Refactor ServerStatusCache to not use a static instance". It's on the roadmap, but it's not a high priority. Anyway, this is the static instance of the server status cache.
-    /// PJB#0001: "I mean, it's not a memory leak if we need all the data to be cached for the entire runtime of the application, right?" Yes, that's true. It's only a memory leak if we have data that we never use and never free. In this case, we do use all the data, and we never free it, but that's intentional. So it's not really a memory leak, it's just a cache that never evicts anything. But yes, it does "leak" in the sense that it grows over time and never shrinks, but that's by design. We want to keep all the data around for the entire runtime of the application because we might need to access it at any time. So it's not really a leak, it's just a cache that never evicts anything. But yes, it does "leak" in the sense that it grows over time and never shrinks, but that's by design. We want to keep all the data around for the entire runtime of the application because we might need to access it at any time.
+    ///     Latest instance, so server entry view models can trigger info updates without dependency injection.
     /// </summary>
     public static ServerStatusCache Instance = null!;
 
@@ -87,6 +82,10 @@ public sealed class ServerStatusCache : IServerSource
         }
     }
 
+    /// <summary>
+    ///     Fetches the status of one server into <paramref name="data"/>. Never throws; once
+    ///         <paramref name="cancel"/> is cancelled, whoever cancelled owns the state and nothing is written.
+    /// </summary>
     public static async Task UpdateStatusFor(ServerStatusData data, HttpClient http, CancellationToken cancel)
     {
         try
@@ -101,38 +100,46 @@ public sealed class ServerStatusCache : IServerSource
             var statusAddr = UriHelper.GetServerStatusAddress(parsedAddress);
             data.Status = ServerStatusCode.FetchingStatus;
 
-            // Server pings are PERMANENTLY DISABLED: this status GET is the only request the launcher makes to
-            // this game server here. Do not add ICMP/UDP/TCP/HTTP probes before connecting — launcher-originated
-            // probes are a detection vector, and status is fetched automatically for favourites/startup.
-            ServerApi.ServerStatus status;
-            try
-            {
-                // geg launchercacas what is this VVV
-                // await Task.Delay(Random.Shared.Next(150, 5000), cancel);
-
-                // Before the timeout starts, waiting for our turn isn't the server's fault.
-                using (await SanabiDownloadPriority.EnterBackgroundRequestAsync(cancel))
-                using (var linkedToken = CancellationTokenSource.CreateLinkedTokenSource(cancel))
-                {
-                    linkedToken.CancelAfter(ConfigConstants.ServerStatusTimeout);
-
-                    status = await http.GetFromJsonAsync<ServerApi.ServerStatus>(statusAddr, linkedToken.Token)
-                        ?? throw new InvalidDataException();
-                }
-
-                cancel.ThrowIfCancellationRequested();
-            }
-            catch (Exception e) when (e is JsonException or HttpRequestException or InvalidDataException or IOException or AggregateException or TaskCanceledException)
-            {
-                data.Status = ServerStatusCode.HostErr;
-                return;
-            }
+            var status = await FetchStatus(http, statusAddr, cancel);
+            cancel.ThrowIfCancellationRequested();
 
             ApplyStatus(data, status, null);
         }
-        catch (Exception e) when (e is OperationCanceledException or AggregateException)
+        catch (Exception) when (cancel.IsCancellationRequested)
         {
-            data.Status = ServerStatusCode.Offline;
+        }
+        catch (Exception e)
+        {
+            // Footprint: a failed status request is not retried, the user has to refresh. Vanilla asks once per
+            // refresh too. Don't add a retry here: it would be extra traffic to the game server.
+            if (e is not (JsonException or HttpRequestException or InvalidDataException or IOException
+                or AggregateException or OperationCanceledException))
+            {
+                Log.Error(e, "Unexpected error while fetching the status of {Server}", data.Address);
+            }
+
+            data.Status = ServerStatusCode.HostErr;
+        }
+    }
+
+    private static async Task<ServerApi.ServerStatus> FetchStatus(HttpClient http, Uri statusAddr,
+        CancellationToken cancel)
+    {
+        // Server pings are PERMANENTLY DISABLED: this status GET is the only request the launcher makes to
+        // this game server here. Do not add ICMP/UDP/TCP/HTTP probes before connecting — launcher-originated
+        // probes are a detection vector, and status is fetched automatically for favourites/startup.
+
+        // geg launchercacas what is this VVV
+        // await Task.Delay(Random.Shared.Next(150, 5000), cancel);
+
+        // Before the timeout starts, waiting for our turn isn't the server's fault.
+        using (await SanabiDownloadPriority.EnterBackgroundRequestAsync(cancel))
+        using (var linkedToken = CancellationTokenSource.CreateLinkedTokenSource(cancel))
+        {
+            linkedToken.CancelAfter(ConfigConstants.ServerStatusTimeout);
+
+            return await http.GetFromJsonAsync<ServerApi.ServerStatus>(statusAddr, linkedToken.Token)
+                   ?? throw new InvalidDataException();
         }
     }
 
@@ -160,18 +167,28 @@ public sealed class ServerStatusCache : IServerSource
                 break;
         }
 
-        if (status.RoundStartTime != null)
-        {
-            data.RoundStartTime = DateTime.Parse(status.RoundStartTime, null, System.Globalization.DateTimeStyles.RoundtripKind);
-        }
+        // The server controls this, so an unreadable time means no time rather than an exception.
+        data.RoundStartTime = DateTime.TryParse(status.RoundStartTime, CultureInfo.InvariantCulture,
+            DateTimeStyles.RoundtripKind, out var roundStartTime)
+            ? roundStartTime
+            : null;
 
-        var baseTags = status.Tags ?? Array.Empty<string>();
+        // JSON allows null elements, which tag inference and the filters don't expect.
+        var baseTags = status.Tags?.Where(tag => tag != null).ToArray() ?? [];
+        status = status with { Tags = baseTags };
         var inferredTags = ServerTagInfer.InferTags(status);
 
         data.Tags = baseTags.Concat(inferredTags).ToArray();
     }
 
     public static async void UpdateInfoForCore(ServerStatusData data, Func<CancellationToken, Task<ServerInfo?>> fetch)
+        => await FetchInfoInto(data, fetch);
+
+    /// <summary>
+    ///     Body of <see cref="UpdateInfoForCore"/>. Never throws, and writes nothing once a newer fetch has
+    ///         replaced <see cref="ServerStatusData.InfoCancel"/>.
+    /// </summary>
+    internal static async Task FetchInfoInto(ServerStatusData data, Func<CancellationToken, Task<ServerInfo?>> fetch)
     {
         if (data.StatusInfo == ServerStatusInfoCode.Fetching)
             return;
@@ -183,14 +200,14 @@ public sealed class ServerStatusCache : IServerSource
         }
 
         data.InfoCancel?.Cancel();
-        data.InfoCancel = new CancellationTokenSource();
-        var cancel = data.InfoCancel.Token;
+        var cancelSource = data.InfoCancel = new CancellationTokenSource();
+        var cancel = cancelSource.Token;
 
-        data.StatusInfo = ServerStatusInfoCode.Fetching;
-
-        ServerInfo info;
         try
         {
+            data.StatusInfo = ServerStatusInfoCode.Fetching;
+
+            ServerInfo info;
             using (var linkedToken = CancellationTokenSource.CreateLinkedTokenSource(cancel))
             {
                 linkedToken.CancelAfter(ConfigConstants.ServerStatusTimeout);
@@ -198,22 +215,33 @@ public sealed class ServerStatusCache : IServerSource
                 info = await fetch(linkedToken.Token) ?? throw new InvalidDataException();
             }
 
-            cancel.ThrowIfCancellationRequested();
-        }
-        catch (OperationCanceledException)
-        {
-            data.StatusInfo = ServerStatusInfoCode.NotFetched;
-            return;
-        }
-        catch (Exception e) when (e is JsonException or HttpRequestException or InvalidDataException)
-        {
-            data.StatusInfo = ServerStatusInfoCode.Error;
-            return;
-        }
+            if (data.InfoCancel != cancelSource)
+                return;
 
-        data.StatusInfo = ServerStatusInfoCode.Fetched;
-        data.Description = info.Desc;
-        data.Links = info.Links;
+            cancel.ThrowIfCancellationRequested();
+
+            data.StatusInfo = ServerStatusInfoCode.Fetched;
+            data.Description = info.Desc;
+            data.Links = info.Links;
+        }
+        catch (Exception e)
+        {
+            if (data.InfoCancel != cancelSource)
+                return;
+
+            if (cancel.IsCancellationRequested)
+            {
+                data.StatusInfo = ServerStatusInfoCode.NotFetched;
+                return;
+            }
+
+            // Footprint: a failed or timed out info request is not retried until the entry is expanded again or
+            // its status changes, as in vanilla. Don't refetch on StatusInfo changes: that would loop.
+            if (e is not (JsonException or HttpRequestException or InvalidDataException or OperationCanceledException))
+                Log.Error(e, "Unexpected error while fetching info for {Server}", data.Address);
+
+            data.StatusInfo = ServerStatusInfoCode.Error;
+        }
     }
 
     public void Refresh()
