@@ -1,3 +1,4 @@
+using System;
 using System.Diagnostics.CodeAnalysis;
 using ReactiveUI.Fody.Helpers;
 using SS14.Launcher.Localization;
@@ -16,6 +17,16 @@ public abstract class BaseLoginViewModel : ViewModelBase, IErrorOverlayOwner
     {
         ParentVM = parentVM;
     }
+
+    /// <summary>
+    ///     Opens a link in the browser. Replaced by tests.
+    /// </summary>
+    internal Action<string> OpenUri { get; init; } = Helpers.OpenUri;
+
+    /// <summary>
+    ///     As in vanilla, a password is reset on the website: nothing is sent from here.
+    /// </summary>
+    public void ForgotPasswordPressed() => OpenUri(ConfigConstants.AccountForgotPasswordUrl);
 
     public virtual void Activated()
     {

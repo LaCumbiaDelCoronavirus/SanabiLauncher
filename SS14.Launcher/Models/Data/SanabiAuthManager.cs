@@ -138,7 +138,6 @@ public record class AuthServerInfo(UrlFallbackSet UrlSet)
     // This can be overriden if i ever add the ability to add authservers that have custom URL paths for all this bs
     public virtual UrlFallbackSet GetAuthUrl() => UrlSet + "api/auth/authenticate";
     public virtual UrlFallbackSet GetRegisterUrl() => UrlSet + "api/auth/register";
-    public virtual UrlFallbackSet GetResetPasswordUrl() => UrlSet + "api/auth/resetPassword";
     public virtual UrlFallbackSet GetResendConfirmationUrl() => UrlSet + "api/auth/resendConfirmation";
     public virtual UrlFallbackSet GetRefreshUrl() => UrlSet + "api/auth/refresh";
     public virtual UrlFallbackSet GetLogoutUrl() => UrlSet + "api/auth/logout";

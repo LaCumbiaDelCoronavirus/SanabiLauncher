@@ -61,6 +61,7 @@ public static class ConfigConstants
     public const string AccountManagementUrl = $"{AccountBaseUrl}Manage";
     public const string AccountRegisterUrl = $"{AccountBaseUrl}Register";
     public const string AccountResendConfirmationUrl = $"{AccountBaseUrl}ResendEmailConfirmation";
+    public const string AccountForgotPasswordUrl = $"{AccountBaseUrl}ForgotPassword";
     public const string WebsiteUrl = "https://www.youtube.com/channel/UCwB76KkLHF8Na3MhUeWyPgw";
     public const string DownloadUrl = "https://github.com/LaCumbiaDelCoronavirus/SanabiLauncher/releases/";
     public const string NewsFeedUrl = "https://spacestation14.com/post/index.xml";

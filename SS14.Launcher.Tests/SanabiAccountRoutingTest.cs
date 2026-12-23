@@ -168,14 +168,14 @@ public sealed class SanabiAccountRoutingTest
         ShowLoginOf(expired, previouslyActive: other);
 
         _ = ExpiredScreen(expired);
-        await _authApi.ForgotPasswordAsync("a@b.invalid", new AuthServerInfo(new([_auth.Url])), accountId: expired);
+        await _authApi.LogoutTokenAsync("token", new AuthServerInfo(new([_auth.Url])), expired);
         using (await _http.GetAsync(_auth.Url + "background"))
         {
         }
 
         Assert.That(_auth.Requests.Select(request => (request.Via, request.Path)), Is.EqualTo(new[]
         {
-            ("expired", "resetPassword"),
+            ("expired", "logout"),
             ("other", "background"),
         }));
     }
