@@ -341,3 +341,20 @@ sanabi-privacy-notice-body =
 auth-server-url-invalid-title = Неверный адрес сервера авторизации
 auth-server-url-invalid-message = Введите полный адрес, начинающийся с https:// или http://, без запятых и символов |. Ничего не было отправлено.
 auth-error-connection = Не удалось связаться с сервером авторизации. Подробности в журнале лаунчера.
+
+## Strings for the server list and its entries
+
+server-entry-advertised-address = Объявленный адрес: { $address }
+server-entry-host-address = Адрес хоста: { $address }
+server-entry-host-fetching = Получение адреса хоста…
+server-entry-host-hidden-proxy = Н/Д [скрыт, пока используется профиль прокси]
+server-entry-host-bad-uri = ОШИБКА [неверный URI]
+server-entry-host-lookup-failed = ОШИБКА [не удалось получить IP хоста]
+server-entry-host-default-port = { $address } [порт не указан; используется { $port }]
+server-entry-estimated-ping = Примерный пинг: Н/Д [пинг серверов отключён навсегда]
+server-entry-map = Карта: { $map }
+server-entry-gamemode = Режим игры: { $gamemode }
+server-entry-undetermined = Не определено (проверьте статус в списке серверов)
+server-entry-not-available = Н/Д
+server-entry-hub-unknown = Н/Д (это баг!)
+tab-servers-list-status-updating = Обновление серверов…

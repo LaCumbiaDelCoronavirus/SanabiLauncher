@@ -56,13 +56,13 @@ public sealed class ServerStatusData : ObservableObject, IServerStatusData
         if (_hostLookedUp)
             return;
 
-        TrueAddress = "Fetching host…";
+        HostState = ServerHostState.Fetching;
 
         // ICMP/other probing is permanently disabled. The only thing this method may do is a display-only DNS
         // lookup; skip it while proxied because DNS would go outside the proxy and reveal the real address.
         if (LazySanabiConfig.ProxyActive)
         {
-            TrueAddress = "N/A [hidden while a proxy profile is in use]";
+            HostState = ServerHostState.HiddenByProxy;
             MiscDataUpdateCallback?.Invoke();
             return;
         }
@@ -82,7 +82,7 @@ public sealed class ServerStatusData : ObservableObject, IServerStatusData
         // not dns
         if (!Uri.TryCreate(Address, UriKind.Absolute, out var uri))
         {
-            TrueAddress = "ERR [bad URI]";
+            HostState = ServerHostState.BadUri;
             return;
         }
 
@@ -99,14 +99,13 @@ public sealed class ServerStatusData : ObservableObject, IServerStatusData
 
         if (ipAddress == null)
         {
-            TrueAddress = "ERR [couldn't get host IP]";
+            HostState = ServerHostState.LookupFailed;
             return;
         }
 
-        if (uri.Port == -1)
-            TrueAddress = $"{ipAddress}:{Global.DefaultServerPort} [unspecified port; defaulting to {Global.DefaultServerPort}]";
-        else
-            TrueAddress = $"{ipAddress}:{uri.Port}";
+        var portUnspecified = uri.Port == -1;
+        HostAddress = $"{ipAddress}:{(portUnspecified ? Global.DefaultServerPort : uri.Port)}";
+        HostState = portUnspecified ? ServerHostState.FoundDefaultPort : ServerHostState.Found;
     }
 
     public Action? MiscDataUpdateCallback = null;
@@ -118,19 +117,16 @@ public sealed class ServerStatusData : ObservableObject, IServerStatusData
     internal Func<string, Task<IPAddress?>> ResolveHost { get; set; } =
         host => NetHelpers.TryParseHostToIp(host, forgiving: true);
 
-    public string TrueAddress = "Fetching host…"; // Display-only: actual IP where Address may be a site. Resolved on expand; never probed/pinged.
+    /// <summary>
+    ///     Display-only: where the lookup of the actual IP stands, as <see cref="Address"/> may be a site.
+    ///         Resolved on expand; never probed/pinged.
+    /// </summary>
+    public ServerHostState HostState { get; private set; } = ServerHostState.Fetching;
 
     /// <summary>
-    ///     Fixed placeholder shown instead of a ping estimate. Server pings are permanently disabled because
-    ///         launcher-originated probes before connecting are a detection vector (see class remarks).
+    ///     The looked up "ip:port". Only meaningful in the found states of <see cref="HostState"/>.
     /// </summary>
-    public const string PingsDisabledDisplay = "N/A [server pings permanently disabled]";
-
-    /// <summary>
-    ///     Always <see cref="PingsDisabledDisplay"/>; retained so the expanded server entry can explain why no
-    ///         ping is shown. Do not reintroduce ping measurement here (see class remarks).
-    /// </summary>
-    public string DisplayedPing => PingsDisabledDisplay;
+    public string? HostAddress { get; private set; }
 
     public string Address { get; }
     public string? HubAddress { get; }
@@ -147,15 +143,23 @@ public sealed class ServerStatusData : ObservableObject, IServerStatusData
         set => SetProperty(ref _desc, value);
     }
 
-    private string _mapName = "Undetermined (check status on serverlist)";
-    public string MapName
+    private string? _mapName;
+
+    /// <summary>
+    ///     Null if no status has reported one.
+    /// </summary>
+    public string? MapName
     {
         get => _mapName;
         set => SetProperty(ref _mapName, value);
     }
 
-    private string _preset = "Undetermined (check status on serverlist)";
-    public string Preset
+    private string? _preset;
+
+    /// <summary>
+    ///     Null if no status has reported one.
+    /// </summary>
+    public string? Preset
     {
         get => _preset;
         set => SetProperty(ref _preset, value);

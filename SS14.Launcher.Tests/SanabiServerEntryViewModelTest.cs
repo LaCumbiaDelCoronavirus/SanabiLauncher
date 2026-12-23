@@ -121,7 +121,7 @@ public sealed class SanabiServerEntryViewModelTest
         entry.IsExpanded = false;
         entry.IsExpanded = true;
 
-        Assert.That(entry.TrueAddress, Does.Contain("ERR"));
+        Assert.That(entry.CacheData.HostState, Is.EqualTo(ServerHostState.LookupFailed));
         Assert.That(_hostLookups, Is.EqualTo(1));
     }
 

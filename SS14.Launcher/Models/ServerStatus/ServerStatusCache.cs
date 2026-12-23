@@ -150,8 +150,8 @@ public sealed class ServerStatusCache : IServerSource
         data.PlayerCount = Math.Max(0, status.PlayerCount);
         data.SoftMaxPlayerCount = Math.Max(0, status.SoftMaxPlayerCount);
 
-        data.MapName = status.Map ?? "N/A";
-        data.Preset = status.DisplayedPreset ?? "N/A";
+        data.MapName = status.Map;
+        data.Preset = status.DisplayedPreset;
 
         switch (status.RunLevel)
         {

@@ -246,3 +246,20 @@ sanabi-privacy-notice-body =
 auth-server-url-invalid-title = Invalid auth server address
 auth-server-url-invalid-message = Enter a full address starting with https:// or http://, without commas or | characters. Nothing was sent.
 auth-error-connection = Could not communicate with the authentication server. See the launcher log for details.
+
+## Strings for the server list and its entries
+
+server-entry-advertised-address = Advertised address: { $address }
+server-entry-host-address = Host address: { $address }
+server-entry-host-fetching = Fetching host…
+server-entry-host-hidden-proxy = N/A [hidden while a proxy profile is in use]
+server-entry-host-bad-uri = ERR [bad URI]
+server-entry-host-lookup-failed = ERR [couldn't get host IP]
+server-entry-host-default-port = { $address } [unspecified port; defaulting to { $port }]
+server-entry-estimated-ping = Estimated ping: N/A [server pings permanently disabled]
+server-entry-map = Map: { $map }
+server-entry-gamemode = Gamemode: { $gamemode }
+server-entry-undetermined = Undetermined (check status on serverlist)
+server-entry-not-available = N/A
+server-entry-hub-unknown = N/A (This is a bug!)
+tab-servers-list-status-updating = Updating servers…

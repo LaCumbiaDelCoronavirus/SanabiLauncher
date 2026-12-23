@@ -161,19 +161,39 @@ public sealed class ServerEntryViewModel : ObservableRecipient, IRecipient<Favor
 
     public ServerStatusData CacheData => _cacheData;
 
-    public string ViewedAddress => $"Advertised address: {_cacheData.Address}";
-    public string TrueAddress => $"Host address: {_cacheData.TrueAddress}";
-    // Server pings are permanently disabled; this always renders the fixed explanation from ServerStatusData.
-    public string DisplayedPing => $"Estimated ping: {_cacheData.DisplayedPing}";
-    public string MapName => $"Map: {_cacheData.MapName}";
-    public string DisplayedPreset => $"Gamemode: {_cacheData.Preset}";
+    public string ViewedAddress =>
+        _loc.GetString("server-entry-advertised-address", ("address", _cacheData.Address));
+    public string TrueAddress => _loc.GetString("server-entry-host-address", ("address", HostText));
+    // Server pings are permanently disabled, so this is a fixed explanation.
+    public string DisplayedPing => _loc.GetString("server-entry-estimated-ping");
+    public string MapName => _loc.GetString("server-entry-map", ("map", TextOrPlaceholder(_cacheData.MapName)));
+    public string DisplayedPreset =>
+        _loc.GetString("server-entry-gamemode", ("gamemode", TextOrPlaceholder(_cacheData.Preset)));
+
+    private string HostText => _cacheData.HostState switch
+    {
+        ServerHostState.Fetching => _loc.GetString("server-entry-host-fetching"),
+        ServerHostState.HiddenByProxy => _loc.GetString("server-entry-host-hidden-proxy"),
+        ServerHostState.BadUri => _loc.GetString("server-entry-host-bad-uri"),
+        ServerHostState.LookupFailed => _loc.GetString("server-entry-host-lookup-failed"),
+        ServerHostState.Found => _cacheData.HostAddress!,
+        ServerHostState.FoundDefaultPort => _loc.GetString("server-entry-host-default-port",
+            ("address", _cacheData.HostAddress), ("port", Global.DefaultServerPort.ToString())),
+        _ => throw new ArgumentOutOfRangeException()
+    };
+
+    /// <summary>
+    ///     A value from the server's status, or why there is none.
+    /// </summary>
+    private string TextOrPlaceholder(string? reported)
+        => reported ?? _loc.GetString(IsOnline ? "server-entry-not-available" : "server-entry-undetermined");
 
     public string? FetchedFrom
     {
         get
         {
             return _cacheData.HubAddress == null
-                ? "N/A (This is a bug!)"
+                ? _loc.GetString("server-entry-hub-unknown")
                 : _loc.GetString("server-fetched-from-hub", ("hub", GetHubShortName(_cacheData.HubAddress)));
         }
     }

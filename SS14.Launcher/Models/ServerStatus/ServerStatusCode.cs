@@ -22,3 +22,16 @@ public enum GameRoundStatus
     InLobby,
     InRound,
 }
+
+/// <summary>
+///     The display-only lookup of a server's host address. Pings stay permanently disabled.
+/// </summary>
+public enum ServerHostState
+{
+    Fetching,
+    HiddenByProxy,
+    BadUri,
+    LookupFailed,
+    Found,
+    FoundDefaultPort, // Found, and the advertised address has no port.
+}

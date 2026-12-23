@@ -89,7 +89,6 @@ public sealed class LauncherNetworkIdentityTest
             Assert.That(netHelperMethods, Has.None.StartsWith("TryPing"));
             Assert.That(typeof(ServerStatusData).GetMethods().Select(m => m.Name), Has.None.EqualTo("TryPing"));
             Assert.That(status.Ping, Is.Null);
-            Assert.That(status.DisplayedPing, Does.Contain("permanently disabled"));
         });
     }
 }
