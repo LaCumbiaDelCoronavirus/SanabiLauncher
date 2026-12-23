@@ -25,7 +25,6 @@ using SS14.Launcher.Models.Data;
 using SS14.Launcher.Models.EngineManager;
 using SS14.Launcher.Models.Logins;
 using SS14.Launcher.Models.SanabiCrash;
-using SS14.Launcher.Models.SanabiDownload;
 using SS14.Launcher.Models.SanabiProxy;
 using SS14.Launcher.Utility;
 
@@ -154,7 +153,7 @@ public partial class Connector : ReactiveObject
 
         await EnsureProxyAllowedAsync(cancel);
 
-        var (info, parsedAddr, infoAddr) = await GetServerInfoAsync(address, cancel);
+        var (info, parsedAddr, infoAddr) = await GetServerInfoAsync(_http, address, cancel);
 
         await HandlePrivacyPolicyAsync(info, cancel);
 
@@ -593,7 +592,7 @@ public partial class Connector : ReactiveObject
         return installation;
     }
 
-    private async Task<(ServerInfo, Uri, Uri)> GetServerInfoAsync(string address, CancellationToken cancel)
+    internal static async Task<(ServerInfo, Uri, Uri)> GetServerInfoAsync(HttpClient http, string address, CancellationToken cancel)
     {
         if (!UriHelper.TryParseSs14Uri(address, out var parsedAddress))
         {
@@ -606,14 +605,7 @@ public partial class Connector : ReactiveObject
 
         try
         {
-            // Not for long: if it really is offline, the user wants to know soon.
-            var session = new SanabiDownloadSession
-            {
-                MinimumAttempts = 3,
-                GiveUpAfter = TimeSpan.FromSeconds(5),
-                InitialResponseTimeout = TimeSpan.FromSeconds(10),
-            };
-            var info = await session.GetJsonAsync<ServerInfo>(_http, UrlFallbackSet.FromSingle(infoAddr), cancel);
+            var info = await SanabiServerInfoRequest.FetchAsync(http, infoAddr, cancel);
             if (info.BuildInformation is { } buildInfo && (buildInfo.Acz || string.IsNullOrEmpty(buildInfo.DownloadUrl)))
             {
                 var acz = info.BuildInformation.Acz;
@@ -1017,7 +1009,7 @@ public partial class Connector : ReactiveObject
         LoginExpired
     }
 
-    private sealed class ConnectException : Exception
+    internal sealed class ConnectException : Exception
     {
         public ConnectionStatus Status { get; }
 
