@@ -25,11 +25,17 @@ public class ResendConfirmationViewModel : BaseLoginViewModel
         if (Busy)
             return;
 
+        if (!TryGetAuthServer(EditingPrimaryAuthServer, out var authServer))
+        {
+            _errored = true; // So that closing the overlay stays on this screen.
+            return;
+        }
+
         Busy = true;
         try
         {
             BusyText = _loc.GetString("login-resend-busy");
-            var errors = await _authApi.ResendConfirmationAsync(EditingEmail, SanabiAuthManager.LazilyGetInfoFromUrl(EditingPrimaryAuthServer));
+            var errors = await _authApi.ResendConfirmationAsync(EditingEmail, authServer);
 
             _errored = errors != null;
 

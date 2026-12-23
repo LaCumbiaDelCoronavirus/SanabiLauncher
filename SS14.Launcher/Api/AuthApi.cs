@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -8,6 +9,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.Tasks;
 using Serilog;
+using SS14.Launcher.Localization;
 using SS14.Launcher.Models;
 using SS14.Launcher.Models.Data;
 using SS14.Launcher.Utility;
@@ -29,6 +31,31 @@ public sealed class AuthApi
     {
         Log.Warning($"!!AUTHAPI CALL!!");
     }
+
+    // Footprint: every auth call is a single attempt, as in the vanilla launcher. A failure is reported to the
+    // caller and must not be answered with a retry or a follow-up request.
+    /// <summary>
+    ///     Whether an exception means the request or its response failed, as opposed to a bug worth crashing on.
+    ///         Callers are mostly <c>async void</c>, so anything missed here takes the launcher down.
+    /// </summary>
+    private static bool IsConnectionError(Exception exception) => exception is HttpRequestException
+        or AggregateException
+        or OperationCanceledException // HttpClient timeout
+        or IOException
+        or InvalidOperationException // Unusable URL or response charset
+        or NotSupportedException // Unsupported URL scheme
+        or UriFormatException;
+
+    private static string[] ConnectionErrors(Exception exception)
+    {
+        if (exception is HttpRequestException or AggregateException)
+            return new[] { $"Connection error to authentication server: {exception.Message}" };
+
+        // The text of these can contain the URL, so it only goes to the log.
+        return new[] { LocalizationManager.Instance.GetString("auth-error-connection") };
+    }
+
+    private const string UnknownErrorText = "Server returned unknown error";
 
     public async Task<AuthenticateResult> AuthenticateAsync(AuthenticateRequest request)
     {
@@ -55,14 +82,14 @@ public sealed class AuthApi
             {
                 // Login failure.
                 var respJson = await resp.Content.AsJson<AuthenticateDenyResponse>();
-                return new AuthenticateResult(respJson.Errors, respJson.Code);
+                return new AuthenticateResult(respJson.Errors ?? new[] { UnknownErrorText }, respJson.Code);
             }
 
             Log.Error("Server returned unexpected HTTP status code: {responseCode}", resp.StatusCode);
             Log.Debug("Response for error:\n{response}\n{content}", resp, await resp.Content.ReadAsStringAsync());
             // Unknown error? uh oh.
             return new AuthenticateResult(
-                new[] { "Server returned unknown error" },
+                new[] { UnknownErrorText },
                 AuthenticateDenyResponseCode.UnknownError);
         }
         catch (JsonException e)
@@ -72,12 +99,10 @@ public sealed class AuthApi
                 new[] { "Server sent invalid response" },
                 AuthenticateDenyResponseCode.UnknownError);
         }
-        catch (Exception httpE) when (httpE is HttpRequestException or AggregateException)
+        catch (Exception e) when (IsConnectionError(e))
         {
-            Log.Error(httpE, "Connection error in AuthenticateAsync");
-            return new AuthenticateResult(
-                new[] { $"Connection error to authentication server: {httpE.Message}" },
-                AuthenticateDenyResponseCode.UnknownError);
+            Log.Error(e, "Connection error in AuthenticateAsync");
+            return new AuthenticateResult(ConnectionErrors(e), AuthenticateDenyResponseCode.UnknownError);
         }
     }
 
@@ -102,23 +127,23 @@ public sealed class AuthApi
             {
                 // Register failure.
                 var respJson = await resp.Content.AsJson<RegisterResponseError>();
-                return new RegisterResult(respJson.Errors);
+                return new RegisterResult(respJson.Errors ?? new[] { UnknownErrorText });
             }
 
             Log.Error("Server returned unexpected HTTP status code: {responseCode}", resp.StatusCode);
             Log.Debug("Response for error:\n{response}\n{content}", resp, await resp.Content.ReadAsStringAsync());
             // Unknown error? uh oh.
-            return new RegisterResult(new[] { "Server returned unknown error" });
+            return new RegisterResult(new[] { UnknownErrorText });
         }
         catch (JsonException e)
         {
             Log.Error(e, "JsonException in RegisterAsync");
             return new RegisterResult(new[] { "Server sent invalid response" });
         }
-        catch (Exception httpE) when (httpE is HttpRequestException or AggregateException)
+        catch (Exception e) when (IsConnectionError(e))
         {
-            Log.Error(httpE, "Connection error in RegisterAsync");
-            return new RegisterResult(new[] { $"Connection error to authentication server: {httpE.Message}" });
+            Log.Error(e, "Connection error in RegisterAsync");
+            return new RegisterResult(ConnectionErrors(e));
         }
     }
 
@@ -142,12 +167,12 @@ public sealed class AuthApi
             // Unknown error? uh oh.
             Log.Error("Server returned unexpected HTTP status code: {responseCode}", resp.StatusCode);
             Log.Debug("Response for error:\n{response}\n{content}", resp, await resp.Content.ReadAsStringAsync());
-            return new[] { "Server returned unknown error" };
+            return new[] { UnknownErrorText };
         }
-        catch (Exception httpE) when (httpE is HttpRequestException or AggregateException)
+        catch (Exception e) when (IsConnectionError(e))
         {
-            Log.Error(httpE, "Connection error in ForgotPasswordAsync");
-            return new[] { $"Connection error to authentication server: {httpE.Message}" };
+            Log.Error(e, "Connection error in ForgotPasswordAsync");
+            return ConnectionErrors(e);
         }
     }
 
@@ -170,12 +195,12 @@ public sealed class AuthApi
             // Unknown error? uh oh.
             Log.Error("Server returned unexpected HTTP status code: {responseCode}", resp.StatusCode);
             Log.Debug("Response for error:\n{response}\n{content}", resp, await resp.Content.ReadAsStringAsync());
-            return new[] { "Server returned unknown error" };
+            return new[] { UnknownErrorText };
         }
-        catch (Exception httpE) when (httpE is HttpRequestException or AggregateException)
+        catch (Exception e) when (IsConnectionError(e))
         {
-            Log.Error(httpE, "Connection error in ResendConfirmationAsync");
-            return new[] { $"Connection error to authentication server: {httpE.Message}" };
+            Log.Error(e, "Connection error in ResendConfirmationAsync");
+            return ConnectionErrors(e);
         }
     }
 
@@ -214,10 +239,10 @@ public sealed class AuthApi
 
             throw new AuthApiException($"Server returned unexpected HTTP status code: {resp.StatusCode}");
         }
-        catch (Exception httpE) when (httpE is HttpRequestException or AggregateException)
+        catch (Exception httpE) when (IsConnectionError(httpE))
         {
             Log.Error(httpE, "Connection error in RefreshTokenAsync");
-            throw new AuthApiException("HttpRequestException thrown", httpE);
+            throw new AuthApiException("Connection error", httpE);
         }
         catch (JsonException jsonE)
         {
@@ -246,7 +271,7 @@ public sealed class AuthApi
             Log.Error("Server returned unexpected HTTP status code: {responseCode}", resp.StatusCode);
             Log.Debug("Response for error:\n{response}\n{content}", resp, await resp.Content.ReadAsStringAsync());
         }
-        catch (Exception httpE) when (httpE is HttpRequestException or AggregateException)
+        catch (Exception httpE) when (IsConnectionError(httpE))
         {
             // Does it make sense to just... swallow this exception? The token will stay "active" until it expires.
             Log.Error(httpE, "Connection error in LogoutTokenAsync");
@@ -289,11 +314,11 @@ public sealed class AuthApi
             Log.Debug("Response for error:\n{response}\n{content}", resp, await resp.Content.ReadAsStringAsync());
             throw new AuthApiException($"Server returned unexpected HTTP status code: {resp.StatusCode}");
         }
-        catch (Exception httpE) when (httpE is HttpRequestException or AggregateException)
+        catch (Exception httpE) when (IsConnectionError(httpE))
         {
             // Does it make sense to just... swallow this exception? The token will stay "active" until it expires.
             Log.Error(httpE, "Connection error in CheckTokenAsync");
-            throw new AuthApiException("HttpRequestException thrown", httpE);
+            throw new AuthApiException("Connection error", httpE);
         }
     }
 
@@ -312,7 +337,7 @@ public sealed class AuthApi
 
     public sealed record AuthenticateResponse(string Token, string Username, Guid UserId, DateTimeOffset ExpireTime);
 
-    public sealed record AuthenticateDenyResponse(string[] Errors, AuthenticateDenyResponseCode Code);
+    public sealed record AuthenticateDenyResponse(string[]? Errors, AuthenticateDenyResponseCode Code);
 
     [JsonConverter(typeof(JsonStringEnumConverter))]
     public enum AuthenticateDenyResponseCode
@@ -334,7 +359,7 @@ public sealed class AuthApi
 
     public sealed record RegisterResponse(RegisterResponseStatus Status);
 
-    public sealed record RegisterResponseError(string[] Errors);
+    public sealed record RegisterResponseError(string[]? Errors);
 
     public sealed record ResetPasswordRequest(string Email);
 

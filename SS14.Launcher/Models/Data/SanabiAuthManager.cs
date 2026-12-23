@@ -111,7 +111,25 @@ public static class SanabiAuthManager
 
     public static string EnsureAuthStringEndsInPath(string url) => url.EndsWith('/') ? url : url + '/';
 
-    public static AuthServerInfo LazilyGetInfoFromUrl(string url) => new(new([EnsureAuthStringEndsInPath(url)]));
+    /// <summary>
+    ///     Makes the info for a URL the user typed. Fails unless it is an absolute HTTP(S) URL without the
+    ///         characters that separate the stored auth server list.
+    /// </summary>
+    public static bool TryGetInfoFromUrl(string? url, [NotNullWhen(true)] out AuthServerInfo? authServerInfo)
+    {
+        authServerInfo = null;
+        var trimmed = url?.Trim() ?? "";
+
+        if (trimmed.Contains(AuthDataSetSeparator) || trimmed.Contains(AuthDataUrlSeparator))
+            return false;
+
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri)
+            || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            return false;
+
+        authServerInfo = new(new([EnsureAuthStringEndsInPath(trimmed)]));
+        return true;
+    }
 }
 
 /// <param name="Url">Should probably end with a `/`</param>

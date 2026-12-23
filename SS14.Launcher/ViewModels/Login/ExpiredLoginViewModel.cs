@@ -34,10 +34,13 @@ public class ExpiredLoginViewModel : BaseLoginViewModel
         if (Busy)
             return;
 
+        if (!TryGetAuthServer(EditingPrimaryAuthServer, out var authServer))
+            return;
+
         Busy = true;
         try
         {
-            var request = new AuthApi.AuthenticateRequest(Account.UserId, EditingPassword, SanabiAuthManager.LazilyGetInfoFromUrl(EditingPrimaryAuthServer));
+            var request = new AuthApi.AuthenticateRequest(Account.UserId, EditingPassword, authServer);
             var resp = await _authApi.AuthenticateAsync(request);
 
             await LoginViewModel.DoLogin(this, request, resp, _loginMgr, _authApi);

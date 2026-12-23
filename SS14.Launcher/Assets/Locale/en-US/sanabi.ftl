@@ -241,3 +241,8 @@ sanabi-privacy-notice-body =
     Every lock-down trades blending-in for privacy: the more vanilla behaviour you switch off, the more your launcher stands out as a fork. Only you can judge that trade-off for the servers you play on.
 
     The full list of privacy settings — including advanced, config-only ones — is in the Readme's Privacy section. You will only see this notice once.
+
+## Auth errors
+auth-server-url-invalid-title = Invalid auth server address
+auth-server-url-invalid-message = Enter a full address starting with https:// or http://, without commas or | characters. Nothing was sent.
+auth-error-connection = Could not communicate with the authentication server. See the launcher log for details.

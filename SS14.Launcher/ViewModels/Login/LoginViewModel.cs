@@ -44,10 +44,13 @@ public class LoginViewModel : BaseLoginViewModel
             return;
         }
 
+        if (!TryGetAuthServer(EditingPrimaryAuthServer, out var authServer))
+            return;
+
         Busy = true;
         try
         {
-            var request = new AuthApi.AuthenticateRequest(EditingUsername, EditingPassword, SanabiAuthManager.LazilyGetInfoFromUrl(EditingPrimaryAuthServer));
+            var request = new AuthApi.AuthenticateRequest(EditingUsername, EditingPassword, authServer);
 
             var resp = await _authApi.AuthenticateAsync(request);
 

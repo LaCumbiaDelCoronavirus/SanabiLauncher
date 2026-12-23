@@ -101,11 +101,13 @@ public class RegisterViewModel : BaseLoginViewModel
             return;
         }
 
+        if (!TryGetAuthServer(EditingPrimaryAuthServer, out var authInfo))
+            return;
+
         BusyText = _loc.GetString("login-register-busy-registering");
         Busy = true;
         try
         {
-            var authInfo = SanabiAuthManager.LazilyGetInfoFromUrl(EditingPrimaryAuthServer);
             var result = await _authApi.RegisterAsync(EditingUsername, EditingEmail, EditingPassword, authInfo);
             if (!result.IsSuccess)
             {

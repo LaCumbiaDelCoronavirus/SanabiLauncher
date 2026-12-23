@@ -78,11 +78,14 @@ public class RegisterNeedsConfirmationViewModel : BaseLoginViewModel
         if (Busy)
             return;
 
+        if (!TryGetAuthServer(EditingPrimaryAuthServer, out var authServer))
+            return;
+
         Busy = true;
 
         try
         {
-            var request = new AuthApi.AuthenticateRequest(_loginUsername, _loginPassword, SanabiAuthManager.LazilyGetInfoFromUrl(EditingPrimaryAuthServer));
+            var request = new AuthApi.AuthenticateRequest(_loginUsername, _loginPassword, authServer);
             var resp = await _authApi.AuthenticateAsync(request);
 
             await LoginViewModel.DoLogin(this, request, resp, _loginMgr, _authApi);

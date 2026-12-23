@@ -28,11 +28,17 @@ public sealed class ForgotPasswordViewModel : BaseLoginViewModel
         if (Busy)
             return;
 
+        if (!TryGetAuthServer(EditingPrimaryAuthServer, out var authServer))
+        {
+            _errored = true; // So that closing the overlay stays on this screen.
+            return;
+        }
+
         Busy = true;
         try
         {
             BusyText = _loc.GetString("login-forgot-busy-sending");
-            var errors = await _authApi.ForgotPasswordAsync(EditingEmail, SanabiAuthManager.LazilyGetInfoFromUrl(EditingPrimaryAuthServer));
+            var errors = await _authApi.ForgotPasswordAsync(EditingEmail, authServer);
 
             _errored = errors != null;
 
