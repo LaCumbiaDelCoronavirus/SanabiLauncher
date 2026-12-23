@@ -133,8 +133,6 @@ public sealed class DataManager : ReactiveObject
             return;
 
         AssignAccountCVars([newlyActiveAccount.UserId], typeof(SanabiAccountCVars), overwrite: false);
-
-        LoadAccountCVarsFromSqlite(newlyActiveAccount.UserId);
     }
 
     /// <summary>
@@ -499,6 +497,8 @@ public sealed class DataManager : ReactiveObject
     ///
     ///     CVars are initialised with their name being the
     ///         guid's string representation + the CVar's name.
+    ///
+    ///     Unless overwriting, values saved earlier are then loaded from disk.
     /// </summary>
     /// <param name="overwrite">If true, CVar collisions will be handled by overwriting the old value with the new value. If false, nothing will happen and the CVar value stays the same.</param>
     public void AssignAccountCVars(IEnumerable<Guid> guids, Type cVarClass, bool overwrite = false)
@@ -515,6 +515,13 @@ public sealed class DataManager : ReactiveObject
             foreach (var guid in guids)
                 AssignCVar(baseMethod, cVarDef, GetAccountCVarIdentifier(cVarDef, guid), overwrite: overwrite);
         }
+
+        if (overwrite)
+            return;
+
+        // Left at its default, a saved value could be written over.
+        foreach (var guid in guids)
+            LoadAccountCVarsFromSqlite(guid);
     }
 
     /// <summary>

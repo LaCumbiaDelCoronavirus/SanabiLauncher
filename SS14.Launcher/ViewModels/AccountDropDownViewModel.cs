@@ -8,7 +8,6 @@ using ReactiveUI;
 using ReactiveUI.Fody.Helpers;
 using Serilog;
 using Splat;
-using SS14.Launcher.Api;
 using SS14.Launcher.Localization;
 using SS14.Launcher.Models.Data;
 using SS14.Launcher.Models.Logins;
@@ -20,7 +19,6 @@ public class AccountDropDownViewModel : ViewModelBase
 {
     private readonly MainWindowViewModel _mainVm;
     private readonly DataManager _cfg;
-    private readonly AuthApi _authApi;
     private readonly LoginManager _loginMgr;
     private readonly ReadOnlyObservableCollection<AvailableAccountViewModel> _accounts;
     private readonly LocalizationManager _loc;
@@ -34,7 +32,6 @@ public class AccountDropDownViewModel : ViewModelBase
     {
         _mainVm = mainVm;
         _cfg = Locator.Current.GetRequiredService<DataManager>();
-        _authApi = Locator.Current.GetRequiredService<AuthApi>();
         _loginMgr = Locator.Current.GetRequiredService<LoginManager>();
         _loc = LocalizationManager.Instance;
 
@@ -92,13 +89,9 @@ public class AccountDropDownViewModel : ViewModelBase
     {
         IsDropDownOpen = false;
 
-        if (_loginMgr.ActiveAccount != null)
-        {
-            foreach (var authInfo in _loginMgr.ActiveAccount.SupportedAuthServers!)
-                await _authApi.LogoutTokenAsync(_loginMgr.ActiveAccount.LoginInfo.Token.Token, authInfo);
-
-            _cfg.RemoveLogin(_loginMgr.ActiveAccount.LoginInfo);
-        }
+        // The active account can change while the server is being asked.
+        if (_loginMgr.ActiveAccount is { } account)
+            await _loginMgr.Logout(account);
     }
 
     [UsedImplicitly]
@@ -134,8 +127,14 @@ public class AccountDropDownViewModel : ViewModelBase
         IsDropDownOpen = false;
 
         _mainVm.BusyTask = _loc.GetString("account-drop-down-busy-refreshing-tokens");
-        await _loginMgr.RefreshAllTokens();
-        _mainVm.BusyTask = null;
+        try
+        {
+            await _loginMgr.RefreshAllTokens();
+        }
+        finally
+        {
+            _mainVm.BusyTask = null;
+        }
     }
 }
 

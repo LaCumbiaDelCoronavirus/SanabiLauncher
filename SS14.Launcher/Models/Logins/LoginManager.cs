@@ -171,42 +171,29 @@ public sealed class LoginManager : ReactiveObject
     {
         Log.Debug("Refreshing all tokens.");
 
+        await Task.WhenAll(_logins.Items.Select((login, index) => RefreshInTurn(login, index)));
+    }
+
+    /// <summary>
+    ///     Refreshes one of several accounts, later ones after a short wait. Never throws, so that one account
+    ///         cannot fail the rest.
+    /// </summary>
+    private async Task RefreshInTurn(ActiveLoginData loginData, int index)
+    {
         const int delayStart = 2;
         const int delayValue = 200;
 
-        await Task.WhenAll(_logins.Items.Select(async (l, i) =>
+        try
         {
-            if (l.Status == AccountLoginStatus.Expired)
-            {
-                // Literally don't even bother we already know it's dead and the user has to solve it.
-                Log.Debug("Token for {login} is already expired", l.LoginInfo);
-                return;
-            }
+            if (index > delayStart)
+                await Task.Delay(delayValue * (index - delayStart));
 
-            if (l.LoginInfo.Token.IsTimeExpired())
-            {
-                // Oh hey, time expiry.
-                Log.Debug("Token for {login} expired due to time", l.LoginInfo);
-                MarkExpired(l);
-                return;
-            }
-
-            if (i > delayStart)
-                await Task.Delay(delayValue * (i - delayStart));
-
-            try
-            {
-                // Initialise cvars for account if not already
-                _dataManager.AssignAccountCVars([l.UserId], typeof(SanabiAccountCVars), overwrite: false);
-                await UpdateSingleAccountStatus(l);
-            }
-            catch (AuthApiException e)
-            {
-                // TODO: Maybe retry to refresh tokens sooner if an error occured.
-                // Ignore, I guess.
-                Log.Warning(e, "AuthApiException while trying to refresh token for {login}", l.LoginInfo);
-            }
-        }));
+            await RefreshTokens(loginData);
+        }
+        catch (Exception e)
+        {
+            Log.Error(e, "Unable to refresh token for {login}", loginData.LoginInfo);
+        }
     }
 
     /// <summary>
@@ -264,6 +251,20 @@ public sealed class LoginManager : ReactiveObject
         account.LoginInfo.Token = token;
     }
 
+    /// <summary>
+    ///     Logs the account's token out of its auth servers and removes the login, also if they can't be reached.
+    /// </summary>
+    public async Task Logout(LoggedInAccount account)
+    {
+        // Footprint: one request per auth server, as in the vanilla launcher. A failed one is not repeated, so
+        // that token stays valid on the server until it expires.
+        foreach (var authInfo in account.SupportedAuthServers ?? [])
+            await _authApi.LogoutTokenAsync(account.LoginInfo.Token.Token, authInfo);
+
+        _dataManager.RemoveLogin(account.LoginInfo);
+        _dataManager.CommitConfig();
+    }
+
     /// <exception cref="AuthApiException">Thrown if an API error occured.</exception>
     public Task<AccountLoginStatus> UpdateSingleAccountStatus(LoggedInAccount account)
     {
@@ -274,7 +275,12 @@ public sealed class LoginManager : ReactiveObject
     {
         // Update auth servers if needed
         if (data.SupportedAuthServers is not { })
+        {
+            // An account not activated yet has no settings loaded. Without its saved auth servers, the token
+            // would go to the default one, which would then be saved over the user's.
+            _dataManager.AssignAccountCVars([data.UserId], typeof(SanabiAccountCVars), overwrite: false);
             SanabiAuthManager.OnAccountUpdated(data);
+        }
 
         foreach (var authInfo in data.SupportedAuthServers!)
         {
