@@ -8,14 +8,11 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
-using System.Threading;
-using System.Threading.Tasks;
 using Dapper;
 using DynamicData;
 using JetBrains.Annotations;
 using Microsoft.Data.Sqlite;
 using Microsoft.Toolkit.Mvvm.Messaging;
-using Mono.Posix;
 using ReactiveUI;
 using Sanabi.Framework.Data;
 using Sanabi.Framework.Misc;
@@ -46,8 +43,6 @@ public interface ICVarEntry<T> : INotifyPropertyChanged
 /// </remarks>
 public sealed class DataManager : ReactiveObject
 {
-    private delegate void DbCommand(SqliteConnection connection);
-
     private readonly SourceCache<FavoriteServer, string> _favoriteServers = new(f => f.Address);
 
     private readonly SourceCache<LoginInfo, Guid> _logins = new(l => l.UserId);
@@ -65,8 +60,10 @@ public sealed class DataManager : ReactiveObject
     // I don't care for now.
     private readonly List<InstalledEngineModule> _modules = new();
 
-    private readonly List<DbCommand> _dbCommandQueue = new();
-    private readonly SemaphoreSlim _dbWritingSemaphore = new(1);
+    private readonly SanabiConfigWriter _configWriter = new(GetCfgDbConnectionString());
+
+    // How long closing waits for the last settings to reach the disk.
+    private static readonly TimeSpan CloseTimeout = TimeSpan.FromSeconds(10);
 
     // Privacy policy IDs accepted along with the last accepted version.
     private readonly Dictionary<string, string> _acceptedPrivacyPolicies = new();
@@ -137,8 +134,7 @@ public sealed class DataManager : ReactiveObject
 
         AssignAccountCVars([newlyActiveAccount.UserId], typeof(SanabiAccountCVars), overwrite: false);
 
-        // БЛЯ ЭТО ПИЗДЕЦ
-        LoadCVarsFromSqlite(sqliteConnection: null);
+        LoadAccountCVarsFromSqlite(newlyActiveAccount.UserId);
     }
 
     /// <summary>
@@ -295,6 +291,9 @@ public sealed class DataManager : ReactiveObject
 
     public void UpdateConnectedToPrivacyPolicy(string privacyPolicy)
     {
+        // Footprint: this filters Version by an identifier, so it updates nothing and LastConnected keeps the time of
+        // acceptance. Upstream has the same bug. Fixing it would store more connection history on disk than the
+        // vanilla launcher does, so the WHERE clause must stay as it is.
         AddDbCommand(db => db.Execute("""
             UPDATE AcceptedPrivacyPolicy
             SET LastConnected = DATETIME('now')
@@ -373,20 +372,27 @@ public sealed class DataManager : ReactiveObject
         => SecureDerivation.DeriveGuid(seed, SecureDerivation.LauncherFingerprintDomain);
 
     /// <summary>
-    ///     Reloads CVars from the SQLite DB.
+    ///     Reloads one account's CVars from the SQLite DB. Values with a write still on its way are newer than the
+    ///         disk's, so they are left alone.
     /// </summary>
-    public void LoadCVarsFromSqlite(SqliteConnection? sqliteConnection = null)
+    private void LoadAccountCVarsFromSqlite(Guid userId)
     {
-        var shouldDispose = false;
-        if (sqliteConnection == null)
-        {
-            sqliteConnection = new SqliteConnection(GetCfgDbConnectionString());
-            sqliteConnection.Open();
+        var prefix = GetAccountCVarIdentifier(string.Empty, userId);
 
-            shouldDispose = true;
-        }
+        // Chosen before reading: a write finishing in between must not let the older row through.
+        var keys = _configEntries.Keys
+            .Where(key => key.StartsWith(prefix, StringComparison.Ordinal) && !_configWriter.HasPending(key))
+            .ToArray();
 
-        var configRows = sqliteConnection.Query<(string, object)>("SELECT Key, Value FROM Config");
+        using var connection = new SqliteConnection(GetCfgDbConnectionString());
+        connection.Open();
+
+        ApplyConfigRows(connection.Query<(string, object)>(
+            "SELECT Key, Value FROM Config WHERE Key IN @Keys", new { Keys = keys }));
+    }
+
+    private void ApplyConfigRows(IEnumerable<(string, object)> configRows)
+    {
         foreach (var (k, v) in configRows)
         {
             if (!_configEntries.TryGetValue(k, out var entry))
@@ -403,9 +409,6 @@ public sealed class DataManager : ReactiveObject
 
             void Set<T>(T value) => ((CVarEntry<T>)entry).ValueInternal = value;
         }
-
-        if (shouldDispose)
-            sqliteConnection.Dispose();
     }
 
     private void LoadSqliteConfig(SqliteConnection sqliteConnection)
@@ -435,7 +438,7 @@ public sealed class DataManager : ReactiveObject
         _modules.AddRange(sqliteConnection.Query<InstalledEngineModule>("SELECT Name, Version FROM EngineModule"));
 
         // Load CVars.
-        LoadCVarsFromSqlite(sqliteConnection: sqliteConnection);
+        ApplyConfigRows(sqliteConnection.Query<(string, object)>("SELECT Key, Value FROM Config"));
 
         _filters.UnionWith(sqliteConnection.Query<ServerFilter>("SELECT Category, Data FROM ServerFilter"));
         _hubs.AddRange(sqliteConnection.Query<Hub>("SELECT Address,Priority FROM Hub"));
@@ -447,7 +450,7 @@ public sealed class DataManager : ReactiveObject
         }
 
         // Avoid DB commands from config load.
-        _dbCommandQueue.Clear();
+        _configWriter.Clear();
     }
 
     /// <summary>
@@ -462,7 +465,7 @@ public sealed class DataManager : ReactiveObject
         var method = baseMethod.MakeGenericMethod(cVarDef.ValueType);
 
         if (overwrite || !_configEntries.ContainsKey(assignedName))
-            _configEntries[assignedName] = (CVarEntry)method.Invoke(this, [cVarDef])!;
+            _configEntries[assignedName] = (CVarEntry)method.Invoke(this, [cVarDef, assignedName])!;
     }
 
     private void SearchAndAssignCVars(MethodInfo baseMethod, FieldInfo[] fieldInfos)
@@ -588,55 +591,17 @@ public sealed class DataManager : ReactiveObject
     }
 
 
-    private CVarEntry<T> CreateEntry<T>(CVarDef<T> def)
+    private CVarEntry<T> CreateEntry<T>(CVarDef<T> def, string dbKey)
     {
-        return new CVarEntry<T>(this, def);
+        return new CVarEntry<T>(this, def, dbKey);
     }
 
-    [SuppressMessage("ReSharper", "UseAwaitUsing")]
-    public async void CommitConfig()
-    {
-        if (_dbCommandQueue.Count == 0)
-            return;
+    public void CommitConfig() => _configWriter.Commit();
 
-        var commands = _dbCommandQueue.ToArray();
-        _dbCommandQueue.Clear();
-        Log.Debug("Committing config to disk, running {DbCommandCount} commands", commands.Length);
-
-        await Task.Run(async () =>
-        {
-            // SQLite is thread safe and won't have any problems with having multiple writers
-            // (but they'll be synchronous).
-            // That said, we need something to wait on when we shut down to make sure everything is written, so.
-            await _dbWritingSemaphore.WaitAsync();
-            try
-            {
-                using var connection = new SqliteConnection(GetCfgDbConnectionString());
-                connection.Open();
-                using var transaction = connection.BeginTransaction();
-
-                foreach (var cmd in commands)
-                {
-                    cmd(connection);
-                }
-
-                var sw = Stopwatch.StartNew();
-                transaction.Commit();
-                Log.Debug("Commit took: {CommitElapsed}", sw.Elapsed);
-            }
-            finally
-            {
-                _dbWritingSemaphore.Release();
-            }
-        });
-    }
-
-    public void Close()
-    {
-        CommitConfig();
-        // Wait for any DB writes to finish to make sure we commit everything.
-        _dbWritingSemaphore.Wait();
-    }
+    /// <summary>
+    ///     Commits and waits for the writes to reach the disk.
+    /// </summary>
+    public void Close() => _configWriter.Flush(CloseTimeout);
 
     private static string GetCfgDbConnectionString()
     {
@@ -644,9 +609,9 @@ public sealed class DataManager : ReactiveObject
         return $"Data Source={path};Mode=ReadWriteCreate";
     }
 
-    private void AddDbCommand(DbCommand cmd)
+    private void AddDbCommand(Action<SqliteConnection> cmd, string? key = null)
     {
-        _dbCommandQueue.Add(cmd);
+        _configWriter.Enqueue(cmd, key);
     }
 
     private void ChangeFavoriteServer(ChangeReason reason, FavoriteServer server)
@@ -740,7 +705,7 @@ public sealed class DataManager : ReactiveObject
             {
                 Key = dbKey,
                 Value = value
-            }));
+            }), key: dbKey);
     }
 
     private abstract class CVarEntry
@@ -753,10 +718,14 @@ public sealed class DataManager : ReactiveObject
         private readonly DataManager _mgr;
         private readonly CVarDef<T> _cVar;
 
-        public CVarEntry(DataManager mgr, CVarDef<T> cVar)
+        // Not the CVar's name for account CVars.
+        private readonly string _dbKey;
+
+        public CVarEntry(DataManager mgr, CVarDef<T> cVar, string dbKey)
         {
             _mgr = mgr;
             _cVar = cVar;
+            _dbKey = dbKey;
             ValueInternal = cVar.DefaultValue;
         }
 
@@ -767,7 +736,7 @@ public sealed class DataManager : ReactiveObject
         public T Value
         {
             get => ValueInternal;
-            set => _mgr.SetCVar(_cVar, value);
+            set => _mgr.SetCVar(_cVar, value, dbKey: _dbKey);
         }
 
         public T ValueInternal;

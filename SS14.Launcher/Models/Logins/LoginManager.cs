@@ -67,10 +67,10 @@ public sealed class LoginManager : ReactiveObject
         if (newAccountId != null)
         {
             var lookup = _logins.Lookup(newAccountId.Value);
-            SetActiveAccountFull(newAccountId, lookup.Value);
-
             if (!lookup.HasValue)
                 throw new ArgumentException("We do not have a login with that ID.");
+
+            SetActiveAccountFull(newAccountId, lookup.Value);
         }
         else
             SetActiveAccountFull(null, null);

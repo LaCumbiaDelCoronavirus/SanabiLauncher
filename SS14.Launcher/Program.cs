@@ -136,8 +136,15 @@ internal static class Program
         }
         finally
         {
-            Log.CloseAndFlush();
-            cfg.Close();
+            // The config first, so that a failure to write it still gets logged.
+            try
+            {
+                cfg.Close();
+            }
+            finally
+            {
+                Log.CloseAndFlush();
+            }
         }
     }
 
