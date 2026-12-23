@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
@@ -7,6 +8,7 @@ using System.Threading.Tasks;
 using Dapper;
 using Microsoft.Data.Sqlite;
 using Serilog;
+using SQLitePCL;
 using SS14.Launcher.Models.Data;
 using SS14.Launcher.Utility;
 
@@ -35,38 +37,87 @@ public sealed class ContentManager
     /// <summary>
     /// Clear ALL installed server content and try to truncate the DB.
     /// </summary>
-    /// <returns><see langword="false"/> if a client is running and blocking the purge.</returns>
-    public async Task<bool> ClearAll()
+    /// <remarks>
+    /// Goes through the database so that it can be done while the launcher keeps running. A database too corrupt for
+    /// that is deleted and created anew.
+    /// </remarks>
+    public Task<SanabiContentClearResult> ClearAll()
     {
-        return await Task.Run(() =>
+        return Task.Run(() =>
         {
             try
             {
-                using var con = GetSqliteConnection();
-
-                using var transact = con.BeginTransaction(deferred: true);
-
-                if (GetRunningClientVersions(con).Count > 0)
-                {
-                    // In case GetRunningClientVersions cleaned anything up.
-                    transact.Commit();
-                    return false;
-                }
-
-                con.Execute("DELETE FROM InterruptedDownload");
-                con.Execute("DELETE FROM ContentVersion");
-                con.Execute("DELETE FROM Content");
-                transact.Commit();
-
-                con.Execute("VACUUM");
-                return true;
+                return DeleteAllContent();
+            }
+            catch (SqliteException e) when (IsCorrupt(e))
+            {
+                Log.Warning(e, "Content DB is corrupt, recreating it");
+                return RecreateDatabase();
             }
             catch (Exception e)
             {
                 Log.Error(e, "Error while truncating content DB!");
-                return true;
+                return SanabiContentClearResult.Failed;
             }
         });
+    }
+
+    private static SanabiContentClearResult DeleteAllContent()
+    {
+        using var con = GetSqliteConnection();
+
+        // Not deferred: no client may register itself between the check and the deletion.
+        using var transact = con.BeginTransaction();
+
+        if (GetRunningClientVersions(con).Count > 0)
+        {
+            // In case GetRunningClientVersions cleaned anything up.
+            transact.Commit();
+            return SanabiContentClearResult.ClientRunning;
+        }
+
+        con.Execute("DELETE FROM InterruptedDownload");
+        con.Execute("DELETE FROM ContentVersion");
+        con.Execute("DELETE FROM Content");
+        transact.Commit();
+
+        try
+        {
+            con.Execute("VACUUM");
+        }
+        catch (SqliteException e) when (!IsCorrupt(e))
+        {
+            // The content is gone either way, the file just stays big for now.
+            Log.Warning(e, "Unable to shrink content DB after clearing it");
+        }
+
+        return SanabiContentClearResult.Cleared;
+    }
+
+    private static bool IsCorrupt(SqliteException e)
+        => e.SqliteErrorCode is raw.SQLITE_CORRUPT or raw.SQLITE_NOTADB;
+
+    /// <remarks>
+    /// Only for a corrupt database. A game using it would have been found by <see cref="DeleteAllContent"/>, unless the
+    /// list of running clients itself is unreadable.
+    /// </remarks>
+    private SanabiContentClearResult RecreateDatabase()
+    {
+        try
+        {
+            // The database last: a leftover journal must never be applied to the new one.
+            File.Delete(LauncherPaths.PathContentDb + "-wal");
+            File.Delete(LauncherPaths.PathContentDb + "-shm");
+            File.Delete(LauncherPaths.PathContentDb);
+
+            Initialize();
+            return SanabiContentClearResult.Cleared;
+        }
+        catch (Exception e)
+        {
+            Log.Error(e, "Unable to recreate content DB!");
+            return SanabiContentClearResult.Failed;
+        }
     }
 
     /// <summary>
@@ -160,6 +211,10 @@ public sealed class ContentManager
         return running;
     }
 
+    /// <summary>
+    /// Whether the process that registered itself as a client is still alive. Errs on the side of "yes": if the process
+    /// can't be inspected, deleting content from underneath it is the worse mistake.
+    /// </summary>
     private static bool IsProcessStillRunning(int pid, string mainModule)
     {
         Process proc;
@@ -173,6 +228,34 @@ public sealed class ContentManager
             return false;
         }
 
-        return proc.MainModule?.FileName == mainModule;
+        using (proc)
+        {
+            try
+            {
+                if (proc.HasExited)
+                    return false;
+
+                // Null if we're not allowed to look.
+                var fileName = proc.MainModule?.FileName;
+                return fileName == null || fileName == mainModule;
+            }
+            catch (Exception e) when (e is Win32Exception or InvalidOperationException or NotSupportedException)
+            {
+                Log.Debug(e, "Unable to inspect process {Pid}", pid);
+                return !HasExitedForSure(proc);
+            }
+        }
+    }
+
+    private static bool HasExitedForSure(Process proc)
+    {
+        try
+        {
+            return proc.HasExited;
+        }
+        catch (Exception e) when (e is Win32Exception or InvalidOperationException or NotSupportedException)
+        {
+            return false;
+        }
     }
 }

@@ -1,8 +1,6 @@
 using System;
 using System.Diagnostics;
-using System.IO;
 using System.Threading.Tasks;
-using Sanabi.Framework.Misc;
 using Splat;
 using SS14.Launcher.Localization;
 using SS14.Launcher.Models.ContentManagement;
@@ -59,18 +57,14 @@ public class OptionsTabViewModel : MainWindowTabViewModel
         _engineManager.ClearAllEngines();
     }
 
-    public async Task<bool> ClearServerContent()
+    public Task<SanabiContentClearResult> ClearServerContent()
     {
-        try
-        {
-            File.Delete(LauncherPaths.PathContentDb);
-            return true;
-        }
-        catch (Exception ex)
-        {
-            SanabiLogger.LogError($"Exception caught when trying to annihilate server content via deleting files, falling back to db ops. Ex: {ex}");
-            return await _contentManager.ClearAll();
-        }
+        // A connection in progress (it may be hidden in the banner) is installing content or about to start a game with
+        // it, and neither shows up in the database as a running client yet.
+        if (_mainWindowViewModel.ConnectingVM != null)
+            return Task.FromResult(SanabiContentClearResult.ClientRunning);
+
+        return _contentManager.ClearAll();
     }
 
     public void OpenLogDirectory()
