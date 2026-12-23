@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -53,7 +54,8 @@ public sealed class DataManager : ReactiveObject
     private readonly HashSet<ServerFilter> _filters = new();
     private readonly List<Hub> _hubs = new();
 
-    private readonly Dictionary<string, CVarEntry> _configEntries = new();
+    // Requests read it on any thread while the UI thread adds the settings of more accounts.
+    private readonly ConcurrentDictionary<string, CVarEntry> _configEntries = new();
 
     // TODO: I got lazy and this is a flat list.
     // This probably results in some bad O(n*m) behavior.
