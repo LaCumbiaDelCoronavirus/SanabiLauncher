@@ -196,53 +196,24 @@ public sealed class SanabiDownloadSession
     /// <summary>
     ///     Fetches JSON, starting with a different one of the URLs after each failure.
     /// </summary>
-    /// <param name="cacheName">
-    ///     If given, keeps a copy on disk under this name and only downloads the data again if the server says it changed.
-    ///         The server is always asked, so this never returns outdated data.
-    /// </param>
-    public Task<T> GetJsonAsync<T>(HttpClient http, UrlFallbackSet urls, CancellationToken cancel, string? cacheName = null)
+    public Task<T> GetJsonAsync<T>(HttpClient http, UrlFallbackSet urls, CancellationToken cancel)
         where T : notnull
     {
-        var cache = cacheName == null
-            ? null
-            : new SanabiHttpCache(Path.Combine(LauncherPaths.SanabiDownloadsPath, $"{cacheName}.cache"));
-
         return RetryAsync($"fetching {urls.Urls[0]}", async attempt =>
         {
             var skip = attempt.Failures % urls.Urls.Length;
             var rotated = new UrlFallbackSet([..urls.Urls.Skip(skip), ..urls.Urls.Take(skip)]);
 
-            // Not used again after a failure, in case the cache is what's broken.
-            var cached = attempt.Failures == 0 ? cache?.Load() : null;
-
-            using var response = await attempt.SendAsync(token => rotated.SendAsync(http, url =>
-            {
-                var request = new HttpRequestMessage(HttpMethod.Get, url);
-                if (cached != null)
-                    request.Headers.IfNoneMatch.Add(cached.ETag);
-
-                return request;
-            }, token)).ConfigureAwait(false);
-
-            if (cached != null && response.StatusCode == HttpStatusCode.NotModified)
-                return Parse(cached.Body);
+            // Footprint: always downloads everything, even if nothing changed since last time. Vanilla never sends
+            // conditional requests, so no If-None-Match here.
+            using var response = await attempt.SendAsync(token => rotated.GetAsync(http, token)).ConfigureAwait(false);
 
             response.EnsureSuccessStatusCode();
 
             await using var stream = await attempt.OpenBodyAsync(response).ConfigureAwait(false);
-            using var body = new MemoryStream();
-            await stream.CopyToAsync(body, attempt.Cancel).ConfigureAwait(false);
-
-            var bytes = body.ToArray();
-            var result = Parse(bytes);
-            if (response.Headers.ETag is { } tag)
-                cache?.Save(tag, bytes);
-
-            return result;
+            return await JsonSerializer.DeserializeAsync<T>(stream, Helpers.JsonWebOptions, attempt.Cancel).ConfigureAwait(false)
+                   ?? throw new InvalidDataException("Server sent null instead of data");
         }, cancel, alternatives: urls.Urls.Length);
-
-        static T Parse(byte[] json)
-            => JsonSerializer.Deserialize<T>(json, Helpers.JsonWebOptions) ?? throw new InvalidDataException("Server sent null instead of data");
     }
 
     private TimeSpan GetRetryDelay(int failures)

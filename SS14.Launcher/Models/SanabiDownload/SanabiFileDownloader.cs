@@ -23,7 +23,13 @@ namespace SS14.Launcher.Models.SanabiDownload;
 ///         downloading the plain way.
 /// </summary>
 /// <param name="directory">Where unfinished files are kept.</param>
-internal sealed class SanabiFileDownloader(HttpClient http, SanabiDownloadSession session, string directory, int connections)
+/// <param name="singleRequest">Get the file with one ordinary request, like the vanilla launcher.</param>
+internal sealed partial class SanabiFileDownloader(
+    HttpClient http,
+    SanabiDownloadSession session,
+    string directory,
+    int connections,
+    bool singleRequest = false)
 {
     private const int BufferSize = 128 * 1024;
     private const long FirstSegmentSize = 2 * 1024 * 1024;
@@ -65,7 +71,7 @@ internal sealed class SanabiFileDownloader(HttpClient http, SanabiDownloadSessio
             if (!allowRanges)
                 throw new UpdateException("Downloaded file is corrupt!");
 
-            Log.Warning("Download of {Url} in parts didn't work out, starting over as a single download", urls[0]);
+            Log.Warning("Download of {Url} didn't work out, starting over as a single download", urls[0]);
             allowRanges = false;
         }
     }
@@ -111,6 +117,12 @@ internal sealed class SanabiFileDownloader(HttpClient http, SanabiDownloadSessio
     {
         // FileShare.None: if another launcher is downloading the same file, fail rather than corrupt each other.
         using var file = File.OpenHandle(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, FileOptions.Asynchronous);
+
+        if (singleRequest)
+        {
+            await DownloadInSingleRequestAsync(file, path, urls, sha256, progress, cancel).ConfigureAwait(false);
+            return true;
+        }
 
         if (!allowRanges)
         {

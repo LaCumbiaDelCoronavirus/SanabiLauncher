@@ -492,36 +492,13 @@ public sealed class SanabiDownloadTest : IDisposable
         }
     }
 
-    [Test]
-    public async Task HttpCacheSurvivesRoundTripAndGarbage()
-    {
-        var path = Path.Combine(_directory, "cache", "test.cache");
-        var cache = new SanabiHttpCache(path);
-        Assert.That(cache.Load(), Is.Null);
-
-        var tag = System.Net.Http.Headers.EntityTagHeaderValue.Parse("W/\"abc\"");
-        cache.Save(tag, "{\n}"u8.ToArray());
-        Assert.That(cache.Load()!.ETag, Is.EqualTo(tag));
-        Assert.That(cache.Load()!.Body, Is.EqualTo("{\n}"u8.ToArray()));
-
-        await File.WriteAllTextAsync(path, "garbage");
-        Assert.That(cache.Load(), Is.Null);
-    }
-
     private Task<string> DownloadFileAsync(FakeDownloadServer server, string? hash)
     {
         return new SanabiFileDownloader(_http, _session, _directory, connections: 4)
             .DownloadAsync([server.Url + "file"], hash, null, _timeout.Token);
     }
 
-    private SqliteConnection OpenContentDb()
-    {
-        var con = new SqliteConnection($"Data Source={Path.Combine(_directory, "content.db")};Mode=ReadWriteCreate;Pooling=False;Foreign Keys=True");
-        con.Open();
-        con.Execute("PRAGMA journal_mode=WAL");
-        Assert.That(Migrator.Migrate(con, "SS14.Launcher.Models.ContentManagement.Migrations"));
-        return con;
-    }
+    private SqliteConnection OpenContentDb() => SanabiContentInstall.OpenDb(_directory);
 
     private Task<long> InstallContentAsync(
         FakeDownloadServer server,
@@ -529,26 +506,7 @@ public sealed class SanabiDownloadTest : IDisposable
         CancellationToken cancel,
         SanabiDownloadSession? session = null)
     {
-        // Not Load(), that would open the user's real config database.
-        var dataManager = new DataManager();
-        dataManager.InitializeCVars();
-
-        var updater = new Updater(dataManager, new EngineManagerDynamic(dataManager, _http), _http, session ?? _session);
-        var buildInfo = new ServerBuildInformation
-        {
-            ForkId = "test",
-            Version = "1",
-            EngineVersion = "1.0.0",
-            ManifestUrl = server.Url + "manifest",
-            ManifestDownloadUrl = server.Url + "download",
-            ManifestHash = server.ManifestHash,
-        };
-
-        return updater.TouchOrDownloadContentUpdateTransacted(
-            buildInfo,
-            con,
-            new Lazy<Task<EngineModuleManifest>>(() => throw new InvalidOperationException()),
-            cancel);
+        return SanabiContentInstall.RunAsync(_http, session ?? _session, SanabiContentInstall.GetBuild(server), con, cancel);
     }
 
     private static void AssertInstalled(FakeDownloadServer server, SqliteConnection con, long version)

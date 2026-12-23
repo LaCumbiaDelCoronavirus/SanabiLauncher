@@ -34,7 +34,7 @@ public sealed partial class Updater
         Status = UpdateStatus.DownloadingClientUpdate;
 
         // Kept until it's fully in the database, so that being interrupted during either step doesn't mean starting over.
-        var zipPath = await CreateFileDownloader().DownloadAsync(
+        var zipPath = await CreateContentZipDownloader(buildInfo).DownloadAsync(
             [buildInfo.DownloadUrl!],
             buildInfo.Hash,
             DownloadProgressCallback,

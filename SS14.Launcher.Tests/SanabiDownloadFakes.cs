@@ -54,6 +54,9 @@ internal sealed class FakeDownloadServer : IDisposable
     public int Requests => _requests;
     public ConcurrentBag<string?> Ranges { get; } = [];
 
+    /// <summary>Every request in order of arrival, OPTIONS included.</summary>
+    public ConcurrentQueue<ReceivedRequest> Received { get; } = [];
+
     // For /file.
     public byte[] File { get; set; } = [];
     public bool SupportsRanges { get; init; } = true;
@@ -130,6 +133,14 @@ internal sealed class FakeDownloadServer : IDisposable
     private async Task HandleAsync(HttpListenerContext context)
     {
         var response = context.Response;
+        var requestBody = new System.IO.MemoryStream();
+        await context.Request.InputStream.CopyToAsync(requestBody);
+        var indices = requestBody.ToArray().Chunk(4).Select(chunk => BinaryPrimitives.ReadInt32LittleEndian(chunk)).ToArray();
+        Received.Enqueue(new ReceivedRequest(
+            $"{context.Request.HttpMethod} {context.Request.Url!.AbsolutePath}",
+            context.Request.Headers["Range"],
+            indices));
+
         if (context.Request.HttpMethod == "OPTIONS")
         {
             response.Headers["X-Robust-Download-Min-Protocol"] = "1";
@@ -148,8 +159,8 @@ internal sealed class FakeDownloadServer : IDisposable
 
         var body = context.Request.Url!.AbsolutePath switch
         {
-            "/manifest" => _manifest,
-            "/download" => await BuildDownloadAsync(context.Request),
+            "/manifest" or "/manifest.txt" => _manifest,
+            "/download" => BuildDownload(indices),
             _ => BuildFile(context),
         };
 
@@ -205,11 +216,8 @@ internal sealed class FakeDownloadServer : IDisposable
         return File[start..end];
     }
 
-    private async Task<byte[]> BuildDownloadAsync(HttpListenerRequest request)
+    private byte[] BuildDownload(int[] indices)
     {
-        var body = new System.IO.MemoryStream();
-        await request.InputStream.CopyToAsync(body);
-        var indices = body.ToArray().Chunk(4).Select(chunk => BinaryPrimitives.ReadInt32LittleEndian(chunk)).ToArray();
         if (indices.Distinct().Count() != indices.Length)
             throw new InvalidOperationException("Real servers refuse requests for the same file twice");
 
@@ -251,4 +259,7 @@ internal sealed class FakeDownloadServer : IDisposable
     }
 
     public static string Sha256(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));
+
+    /// <param name="Indices">Files asked for, in the order of the request body.</param>
+    public sealed record ReceivedRequest(string Name, string? Range, int[] Indices);
 }
