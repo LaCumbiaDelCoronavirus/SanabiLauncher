@@ -1,4 +1,5 @@
 using System;
+using System.Reactive.Disposables;
 using System.Reactive.Linq;
 using System.Threading;
 using Avalonia.Platform.Storage;
@@ -19,6 +20,9 @@ public partial class ConnectingViewModel : ViewModelBase
     private readonly LocalizationManager _loc;
 
     private readonly CancellationTokenSource _cancelSource = new CancellationTokenSource();
+
+    // The updater is a singleton and would keep every past view model alive through these.
+    private readonly CompositeDisposable _updaterSubscriptions = new();
 
     private string? _reasonSuffix;
 
@@ -55,7 +59,8 @@ public partial class ConnectingViewModel : ViewModelBase
                 this.RaisePropertyChanged(nameof(Progress));
                 this.RaisePropertyChanged(nameof(ProgressIndeterminate));
                 this.RaisePropertyChanged(nameof(ProgressText));
-            });
+            })
+            .DisposeWith(_updaterSubscriptions);
 
         this.WhenAnyValue(x => x._updater.Speed)
             .ObserveOn(RxApp.MainThreadScheduler)
@@ -65,7 +70,8 @@ public partial class ConnectingViewModel : ViewModelBase
 
                 this.RaisePropertyChanged(nameof(SpeedText));
                 this.RaisePropertyChanged(nameof(SpeedIndeterminate));
-            });
+            })
+            .DisposeWith(_updaterSubscriptions);
 
         this.WhenAnyValue(x => x._updater.Status)
             .ObserveOn(RxApp.MainThreadScheduler)
@@ -74,7 +80,8 @@ public partial class ConnectingViewModel : ViewModelBase
                 _updaterStatus = status;
                 this.RaisePropertyChanged(nameof(StatusText));
                 SanabiUpdaterStatusChanged();
-            });
+            })
+            .DisposeWith(_updaterSubscriptions);
 
         this.WhenAnyValue(x => x._updater.IsReconnecting)
             .ObserveOn(RxApp.MainThreadScheduler)
@@ -82,7 +89,8 @@ public partial class ConnectingViewModel : ViewModelBase
             {
                 this.RaisePropertyChanged(nameof(StatusText));
                 SanabiUpdaterStatusChanged();
-            });
+            })
+            .DisposeWith(_updaterSubscriptions);
 
         this.WhenAnyValue(x => x._connector.Status)
             .ObserveOn(RxApp.MainThreadScheduler)
@@ -288,6 +296,8 @@ public partial class ConnectingViewModel : ViewModelBase
 
     private void CloseOverlay()
     {
+        // The connector subscriptions stay: a crash report arrives after the overlay has closed.
+        _updaterSubscriptions.Dispose();
         _windowVm.ConnectingVM = null;
     }
 

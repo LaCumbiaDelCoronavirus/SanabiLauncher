@@ -4,7 +4,6 @@ using System.Collections.ObjectModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using DynamicData;
-using Mono.Posix;
 using Sanabi.Framework.Data;
 using Splat;
 using SS14.Launcher.Models.Data;

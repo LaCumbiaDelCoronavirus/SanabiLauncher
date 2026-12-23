@@ -66,7 +66,7 @@ public static class IpcManager
         // Allow a couple of overlapping instances: cancelling a listener's connection wait has
         // real OS-level latency, so a rapid relaunch may briefly race a previous listener that
         // hasn't finished tearing down yet.
-        var server = InitiateServer(pipeName, pipeDirection: PipeDirection.In, maxInstances: 4);
+        using var server = InitiateServer(pipeName, pipeDirection: PipeDirection.In, maxInstances: 4);
 
         try
         {
@@ -74,7 +74,6 @@ public static class IpcManager
         }
         catch (OperationCanceledException)
         {
-            server.Dispose();
             return null;
         }
 
@@ -82,7 +81,6 @@ public static class IpcManager
         var message = await reader.ReadToEndAsync(cancel);
 
         server.Disconnect();
-        server.Dispose();
         return message;
     }
 
@@ -93,14 +91,12 @@ public static class IpcManager
     /// </summary>
     public static void RunStringPipeClient(string pipeName, string message, int timeoutMs = 3000)
     {
-        var client = InitiateClient(pipeName, pipeDirection: PipeDirection.Out);
+        using var client = InitiateClient(pipeName, pipeDirection: PipeDirection.Out);
         client.Connect(timeoutMs);
 
         var writer = new StreamWriter(client);
         writer.Write(message);
         writer.Flush();
-
-        client.Dispose();
     }
 
     /// <summary>
@@ -110,12 +106,12 @@ public static class IpcManager
     /// </summary>
     public static TDatum RunObjectPipeClient<TDatum>(string pipeName, JsonTypeInfo<TDatum> typeInfo, int timeoutMs = ObjectPipeConnectTimeoutMs)
     {
-        var client = InitiateClient(pipeName, pipeDirection: PipeDirection.In);
-        client.Connect(timeoutMs);
-
         using var buffer = new MemoryStream();
-        client.CopyTo(buffer); // reads until the server finishes writing and disconnects
-        client.Dispose();
+        using (var client = InitiateClient(pipeName, pipeDirection: PipeDirection.In))
+        {
+            client.Connect(timeoutMs);
+            client.CopyTo(buffer); // reads until the server finishes writing and disconnects
+        }
 
         return JsonSerializer.Deserialize(buffer.ToArray(), typeInfo)
             ?? throw new InvalidOperationException($"Received a null/empty {typeof(TDatum).Name} payload over pipe '{pipeName}'.");
@@ -179,54 +175,6 @@ public static class IpcManager
     }
 
     /// <summary>
-    ///     Connects and starts running the server pipe.
-    /// </summary>
-    /// <param name="sendAction">When called and the pipe is connected, writes the string directly to the pipe.</param>
-    /// <param name="onLineReceived">Invoked with the read line every time a line is read from the pipe, from the server.</param>
-    public static async Task<NamedPipeServerStream> RunPipeServer(string pipeName, Action<string> sendAction, Action<string>? onLineReceived = null)
-    {
-        var server = InitiateServer(pipeName);
-        await server.WaitForConnectionAsync();
-        InitialiseStreams(server, out var serverReader, out var serverWriter);
-
-        sendAction = line => _ = serverWriter.WriteLineAsync(line);
-        _ = Task.Run(async () => StartListening(serverReader, sendAction, onLineReceived));
-
-        return server;
-    }
-
-    /// <summary>
-    ///     Connects and starts running the client pipe.
-    /// </summary>
-    /// <param name="sendAction">When called and the pipe is connected, writes the string directly to the pipe.</param>
-    /// <param name="onLineReceived">Invoked with the read line every time a line is read from the pipe, from the server.</param>
-    public static async Task<NamedPipeClientStream> RunPipeClient(string pipeName, Action<string> sendAction, Action<string>? onLineReceived = null)
-    {
-        var client = InitiateClient(pipeName);
-        await client.ConnectAsync();
-        InitialiseStreams(client, out var clientReader, out var clientWriter);
-
-        sendAction = line => _ = clientWriter.WriteLineAsync(line);
-        _ = Task.Run(async () => StartListening(clientReader, sendAction, onLineReceived));
-
-        return client;
-    }
-
-    private static async Task StartListening(StreamReader pipeReader, Action<string> sendAction, Action<string>? onLineReceived)
-    {
-        while (true)
-        {
-            string? line = await pipeReader.ReadLineAsync();
-            if (line == null) break; // other side disconnected
-
-            onLineReceived?.Invoke(line);
-        }
-
-        // Pipe closed, disable the action
-        sendAction = _ => { };
-    }
-
-    /// <summary>
     ///     Creates a <see cref="NamedPipeServerStream"/>.
     /// </summary>
     private static NamedPipeServerStream InitiateServer(string pipeName, PipeDirection pipeDirection = PipeDirection.InOut, int maxInstances = 1)
@@ -242,14 +190,4 @@ public static class IpcManager
     private static NamedPipeClientStream InitiateClient(string pipeName, PipeDirection pipeDirection = PipeDirection.InOut)
         // Match the server's CurrentUserOnly boundary (see InitiateServer).
         => new(".", pipeName, pipeDirection, PipeOptions.CurrentUserOnly);
-
-
-    /// <summary>
-    ///     Adds streams to a pipe. It must be connected first.
-    /// </summary>
-    public static void InitialiseStreams(PipeStream pipeStream, out StreamReader streamReader, out StreamWriter streamWriter)
-    {
-        streamReader = new StreamReader(pipeStream);
-        streamWriter = new StreamWriter(pipeStream) { AutoFlush = true };
-    }
 }
