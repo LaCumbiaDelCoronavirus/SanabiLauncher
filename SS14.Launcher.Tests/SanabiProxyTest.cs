@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.Concurrent;
 using System.IO;
 using System.Linq;
@@ -430,8 +431,24 @@ public sealed class SanabiProxyTest
         }
     }
 
+    [Test]
+    public void AFailedRequestReportsTheRouteItTook()
+    {
+        var gate = new StubGate
+        {
+            LauncherProxy = new SanabiProxyEndpoint { Protocol = SanabiProxyProtocol.Socks5, Host = "127.0.0.1", Port = 1 },
+        };
+        var broken = new SanabiRecordingHttpHandler(_ => throw new HttpRequestException(HttpRequestError.ConnectionError));
+        using var http = new HttpClient(SanabiProxyHttp.CreateHandler(gate, _ => broken));
+
+        Assert.ThrowsAsync<HttpRequestException>(() => http.GetAsync("http://server.invalid/"));
+
+        Assert.That(gate.Failures.Select(route => route.Proxy), Is.EqualTo(new[] { gate.LauncherProxy }));
+    }
+
     private sealed class StubGate : ISanabiProxyGate
     {
+        public List<SanabiLauncherRoute> Failures { get; } = [];
         public SanabiProxyEndpoint? LauncherProxy { get; set; }
         public bool Blocked { get; init; }
 
@@ -440,9 +457,7 @@ public sealed class SanabiProxyTest
                 ? ValueTask.FromException<SanabiLauncherRoute>(new SanabiProxyBlockedException("Test", "down"))
                 : ValueTask.FromResult(new SanabiLauncherRoute(LauncherProxy));
 
-        public void ReportPossibleFailure()
-        {
-        }
+        public void ReportPossibleFailure(SanabiLauncherRoute route) => Failures.Add(route);
     }
 
     private sealed class CountingHandler : HttpMessageHandler

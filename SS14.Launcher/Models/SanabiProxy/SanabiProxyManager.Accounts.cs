@@ -16,10 +16,8 @@ public sealed partial class SanabiProxyManager
     {
         if (accountId is not { } userId)
         {
-            var session = await WaitForWorkingSessionAsync(cancel).ConfigureAwait(false);
-
-            // The account may have been switched while waiting; the fingerprint must be of the same one as the proxy.
-            return CreateRoute(session?.Profile.Launcher, ReadFingerprintInUse());
+            var inUse = await WaitForUsableIdentityAsync(cancel).ConfigureAwait(false);
+            return CreateRoute(inUse.Session?.Profile.Launcher, inUse.Fingerprint);
         }
 
         // Decided up front: changing the account's selection later doesn't redirect this request.
@@ -61,8 +59,12 @@ public sealed partial class SanabiProxyManager
 
     private string? ReadAccountFingerprint(Guid userId)
     {
-        if (!_cfg.GetCVar(SanabiCVars.PassFingerprint) || !_cfg.GetCVar(SanabiCVars.PassSpoofedFingerprint))
-            return ReadFingerprintInUse();
+        if (!_cfg.GetCVar(SanabiCVars.PassFingerprint))
+            return null;
+
+        // Not the fingerprint in use: that is the active account's if spoofing was only just turned on.
+        if (!_cfg.GetCVar(SanabiCVars.PassSpoofedFingerprint))
+            return Guid.Parse(_cfg.GetCVar(CVars.Fingerprint)).ToString();
 
         // The default seed is the same for everyone, so its fingerprint must never be sent.
         if (_cfg.GetAccountCVar(SanabiAccountCVars.ShouldRegenerateSeed, userId))
@@ -78,12 +80,12 @@ public sealed partial class SanabiProxyManager
     /// <exception cref="SanabiProxyBlockedException">The profile isn't working.</exception>
     private async Task EnsureProfileWorksAsync(SanabiProxyProfile profile, CancellationToken cancel)
     {
-        if (_session is { } session && ReferenceEquals(session.Profile, profile))
+        if (SessionInUse is { } session && ReferenceEquals(session.Profile, profile))
         {
             await WaitForFirstVerdictAsync(session, cancel).ConfigureAwait(false);
 
             // A session stopped meanwhile has no verdict to go by.
-            if (ReferenceEquals(session, _session))
+            if (ReferenceEquals(session, SessionInUse))
             {
                 session.ThrowIfNotWorking();
                 return;

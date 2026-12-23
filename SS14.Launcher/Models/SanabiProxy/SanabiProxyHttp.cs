@@ -25,7 +25,8 @@ public interface ISanabiProxyGate
     ///     A proxied connection just failed in a way that suggests the proxy is down; re-check it now rather than
     ///         at the next scheduled check.
     /// </summary>
-    void ReportPossibleFailure();
+    /// <param name="route">How the failed request travelled. Not necessarily through the profile in use.</param>
+    void ReportPossibleFailure(SanabiLauncherRoute route);
 }
 
 /// <summary>
@@ -110,7 +111,7 @@ internal sealed class SanabiProxyGuardHandler(
         }
         catch (HttpRequestException e) when (IsPossibleProxyFailure(route, e))
         {
-            gate.ReportPossibleFailure();
+            gate.ReportPossibleFailure(route);
             throw;
         }
     }
@@ -126,7 +127,7 @@ internal sealed class SanabiProxyGuardHandler(
         }
         catch (HttpRequestException e) when (IsPossibleProxyFailure(route, e))
         {
-            gate.ReportPossibleFailure();
+            gate.ReportPossibleFailure(route);
             throw;
         }
     }

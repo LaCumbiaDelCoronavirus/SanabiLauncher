@@ -414,14 +414,14 @@ public partial class Connector : ReactiveObject
         try
         {
             var relay = await SanabiSocks5UdpRelay.StartAsync(gameProxy, connectAddress.IdnHost, port, cancel);
-            relay.AssociationLost += _ => _proxyManager.ReportPossibleFailure();
+            relay.AssociationLost += _ => _proxyManager.ReportPossibleFailure(gameProxy);
 
             Log.Information("Game UDP to {Address} is relayed through {Proxy} via {Local}", connectAddress, gameProxy.DisplayString, relay.LocalEndPoint);
             return relay;
         }
         catch (SanabiProxyException e)
         {
-            _proxyManager.ReportPossibleFailure();
+            _proxyManager.ReportPossibleFailure(gameProxy);
             throw new ConnectException(ConnectionStatus.ProxyUnavailable, e);
         }
     }
