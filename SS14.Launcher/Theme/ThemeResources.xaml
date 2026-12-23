@@ -15,6 +15,9 @@
     <Color x:Key="ThemeSubTextColor">#AAAAAA</Color>
     <Color x:Key="ThemeStripebackEdgeColor">#525252</Color>
     <Color x:Key="ThemeButtonHoveredColor">#575B7F</Color>
+    <Color x:Key="ThemeConfirmButtonColor">#8E2F35</Color>
+    <Color x:Key="ThemeConfirmButtonHoveredColor">#AB3A41</Color>
+    <Color x:Key="ThemeConfirmButtonPressedColor">#6F2429</Color>
 
     <Color x:Key="ThemeTabItemSelectedColor">#CC3E6C45</Color>
     <Color x:Key="ThemeTabItemHoveredColor">#CC575B7F</Color>
@@ -33,6 +36,9 @@
     <SolidColorBrush x:Key="ThemeNanoGoldBrush" Color="{StaticResource ThemeNanoGoldColor}" />
     <SolidColorBrush x:Key="ThemeSubTextBrush" Color="{StaticResource ThemeSubTextColor}" />
     <SolidColorBrush x:Key="ThemeButtonHoveredBrush" Color="{StaticResource ThemeButtonHoveredColor}" />
+    <SolidColorBrush x:Key="ThemeConfirmButtonBrush" Color="{StaticResource ThemeConfirmButtonColor}" />
+    <SolidColorBrush x:Key="ThemeConfirmButtonHoveredBrush" Color="{StaticResource ThemeConfirmButtonHoveredColor}" />
+    <SolidColorBrush x:Key="ThemeConfirmButtonPressedBrush" Color="{StaticResource ThemeConfirmButtonPressedColor}" />
     <SolidColorBrush x:Key="ThemeStripebackEdgeBrush" Color="{StaticResource ThemeStripebackEdgeColor}" />
 
     <SolidColorBrush x:Key="ThemeTabItemSelectedBrush" Color="{StaticResource ThemeTabItemSelectedColor}" />

@@ -2,6 +2,9 @@
 account-drop-down-switch-no-account = Switch to no account
 account-drop-down-refresh-tokens = Refresh all account tokens
 account-drop-down-busy-refreshing-tokens = Refreshing all tokens...
+account-drop-down-confirm-refresh-tokens = Confirm: refresh all account tokens
+account-drop-down-confirm-switch = Confirm: switch to { $name }
+account-drop-down-refresh-tokens-off-tooltip = Turned off. You can turn it on in the Sanabi tab.
 
 add-favorite-window-button-add = Add
 # 'Example' address shown as a watermark in the address input box
@@ -143,6 +146,8 @@ tab-sanabi-start-on-login-menu-desc = Should the launcher start on the login men
 # Server-ping controls were permanently removed: launcher-originated pings before connecting are a detection vector.
 tab-sanabi-prioritise-downloads = Prioritise downloads
 tab-sanabi-prioritise-downloads-desc = Download servers and engines as fast as possible: uses more connections at once and holds back the launcher's other traffic until it's done. Turn this off if downloads slow down everything else on your network too much.
+tab-sanabi-allow-refresh-all-tokens = Allow refreshing all account tokens at once
+tab-sanabi-allow-refresh-all-tokens-desc = Refreshing all tokens contacts the auth servers for every account at the same time, which can link your accounts to each other. Turn this off to disable the button in the account menu.
 tab-sanabi-heading-visual = Visual
 tab-sanabi-acrylic-blur = Use acrylic blur effect for homepage
 tab-sanabi-acrylic-blur-desc = Forcefully disable transitioning images and use acrylic blur background on the homepage.

@@ -187,6 +187,12 @@ public class SanabiTabViewModel : MainWindowTabViewModel
         set => SetAndCommitCvar(SanabiCVars.PrioritiseDownloads, value);
     }
 
+    public bool AllowRefreshAllTokens
+    {
+        get => Cfg.GetCVar(SanabiCVars.AllowRefreshAllTokens);
+        set => SetAndCommitCvar(SanabiCVars.AllowRefreshAllTokens, value);
+    }
+
     public bool FancyBackground
     {
         get => Cfg.GetCVar(SanabiCVars.FancyBackground);

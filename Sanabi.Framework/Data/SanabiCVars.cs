@@ -64,6 +64,12 @@ public static partial class SanabiCVars
     public static readonly CVarDef<bool> PrioritiseDownloads = CVarDef.Create("PrioritiseDownloads", true);
 
     /// <summary>
+    ///     If false, "Refresh all account tokens" is disabled. It contacts the auth servers for every account at once,
+    ///         which can link them to each other.
+    /// </summary>
+    public static readonly CVarDef<bool> AllowRefreshAllTokens = CVarDef.Create("AllowRefreshAllTokens", true);
+
+    /// <summary>
     ///     In hub settings, do we use the hub(s) that the launcher uses
     ///         as default?
     ///

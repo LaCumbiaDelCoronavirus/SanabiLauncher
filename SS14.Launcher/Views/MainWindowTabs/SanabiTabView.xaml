@@ -225,6 +225,15 @@
                    Text="{loc:Loc tab-sanabi-prioritise-downloads-desc}"
                    Margin="8"/>
 
+        <CheckBox VerticalAlignment="Center"
+                  Margin="4"
+                  IsChecked="{Binding AllowRefreshAllTokens}"
+                  Content="{loc:Loc tab-sanabi-allow-refresh-all-tokens}"/>
+        <TextBlock VerticalAlignment="Center"
+                   TextWrapping="Wrap"
+                   Text="{loc:Loc tab-sanabi-allow-refresh-all-tokens-desc}"
+                   Margin="8"/>
+
         <!-- VIS. START -->
 
         <TextBlock HorizontalAlignment="Center"

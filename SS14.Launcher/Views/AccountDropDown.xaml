@@ -36,9 +36,13 @@
                 IsVisible="{Binding EnableMultiAccounts}"
                 Command="{Binding AddAccountPressed}"
                 Margin="4"/>
-        <Button Content="{loc:Loc account-drop-down-refresh-tokens}"
-                Command="{Binding RefreshAllTokensPressed}"
-                Margin="4"/>
+        <v:SanabiConfirmButton Content="{loc:Loc account-drop-down-refresh-tokens}"
+                               ConfirmContent="{loc:Loc account-drop-down-confirm-refresh-tokens}"
+                               Command="{Binding RefreshAllTokensPressed}"
+                               IsEnabled="{Binding AllowRefreshAllTokens}"
+                               ToolTip.Tip="{Binding RefreshAllTokensTooltip}"
+                               ToolTip.ShowOnDisabled="True"
+                               Margin="4"/>
 
         <StackPanel Orientation="Vertical"
                     IsVisible="{Binding AccountSwitchVisible}">
@@ -50,10 +54,11 @@
                         ItemsSource="{Binding Accounts}">
             <ItemsControl.ItemTemplate>
               <DataTemplate DataType="vm:AvailableAccountViewModel">
-                <Button Content="{Binding StatusText}"
-                        Margin="4"
-                        Command="{Binding #Items.DataContext.AccountButtonPressed}"
-                        CommandParameter="{Binding Account}"/>
+                <v:SanabiConfirmButton Content="{Binding StatusText}"
+                                       ConfirmContent="{Binding ConfirmText}"
+                                       Margin="4"
+                                       Command="{Binding #Items.DataContext.AccountButtonPressed}"
+                                       CommandParameter="{Binding Account}"/>
               </DataTemplate>
             </ItemsControl.ItemTemplate>
           </ItemsControl>

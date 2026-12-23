@@ -4,6 +4,9 @@ account-drop-down-switch-no-account = Переключиться на отсут
 account-drop-down-refresh-tokens = Обновить все токены аккаунтов
 # Strings for the drop-down window to manage your active account
 account-drop-down-busy-refreshing-tokens = Обновление всех токенов…
+account-drop-down-confirm-refresh-tokens = Подтвердить: обновить все токены аккаунтов
+account-drop-down-confirm-switch = Подтвердить: переключиться на { $name }
+account-drop-down-refresh-tokens-off-tooltip = Отключено. Включить можно на вкладке Sanabi.
 # Localization for the "add favorite server" dialog window
 add-favorite-window-button-add = Добавить
 # 'Example' address shown as a watermark in the address input box
@@ -229,6 +232,9 @@ tab-sanabi-start-on-login-menu-desc = Должен ли лаунчер запу�
 tab-sanabi-prioritise-downloads = Приоритет загрузок
 # Strings for the "Sanabi" tab
 tab-sanabi-prioritise-downloads-desc = Скачивать сервера и движок как можно быстрее: использовать больше соединений одновременно и придерживать остальной трафик лаунчера до конца загрузки. Отключите, если загрузки слишком замедляют всё остальное в вашей сети.
+# Strings for the "Sanabi" tab
+tab-sanabi-allow-refresh-all-tokens = Разрешить обновлять все токены аккаунтов сразу
+tab-sanabi-allow-refresh-all-tokens-desc = Обновление всех токенов одновременно обращается к серверам авторизации от имени каждого аккаунта, из-за чего ваши аккаунты могут связать друг с другом. Отключите, чтобы сделать кнопку в меню аккаунтов неактивной.
 # Strings for the "Sanabi" tab
 tab-sanabi-heading-visual = Визуал
 # Strings for the "Sanabi" tab

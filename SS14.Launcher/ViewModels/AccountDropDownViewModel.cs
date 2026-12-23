@@ -6,6 +6,7 @@ using DynamicData;
 using JetBrains.Annotations;
 using ReactiveUI;
 using ReactiveUI.Fody.Helpers;
+using Sanabi.Framework.Data;
 using Serilog;
 using Splat;
 using SS14.Launcher.Localization;
@@ -62,6 +63,12 @@ public class AccountDropDownViewModel : ViewModelBase
             .Subscribe();
 
         this.RaisePropertyChanged(nameof(AnyAccountsPresent));
+
+        _cfg.GetCVarEntry(SanabiCVars.AllowRefreshAllTokens).PropertyChanged += (_, _) =>
+        {
+            this.RaisePropertyChanged(nameof(AllowRefreshAllTokens));
+            this.RaisePropertyChanged(nameof(RefreshAllTokensTooltip));
+        };
     }
 
     private static Func<LoggedInAccount?, bool> MakeFilter(LoggedInAccount? selected)
@@ -84,6 +91,12 @@ public class AccountDropDownViewModel : ViewModelBase
     public bool AccountControlsVisible => _loginMgr.ActiveAccount != null;
 
     [Reactive] public bool IsDropDownOpen { get; set; }
+
+    public bool AllowRefreshAllTokens => _cfg.GetCVar(SanabiCVars.AllowRefreshAllTokens);
+
+    public string? RefreshAllTokensTooltip => AllowRefreshAllTokens
+        ? null
+        : _loc.GetString("account-drop-down-refresh-tokens-off-tooltip");
 
     public async void LogoutPressed()
     {
@@ -124,6 +137,9 @@ public class AccountDropDownViewModel : ViewModelBase
 
     public async void RefreshAllTokensPressed()
     {
+        if (!AllowRefreshAllTokens)
+            return;
+
         IsDropDownOpen = false;
 
         _mainVm.BusyTask = _loc.GetString("account-drop-down-busy-refreshing-tokens");
@@ -143,6 +159,9 @@ public sealed class AvailableAccountViewModel : ViewModelBase
     public extern string StatusText { [ObservableAsProperty] get; }
 
     public LoggedInAccount Account { get; }
+
+    public string ConfirmText => LocalizationManager.Instance.GetString("account-drop-down-confirm-switch",
+        ("name", Account.Username));
 
     public AvailableAccountViewModel(LoggedInAccount account)
     {

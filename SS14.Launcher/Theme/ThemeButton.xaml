@@ -69,4 +69,18 @@ Taken & modified from Avalonia's git repo.
   <Style Selector="Button:pressed">
     <Setter Property="Background" Value="{DynamicResource ThemeControlHighBrush}" />
   </Style>
+
+  <!-- Set by SanabiConfirmButton. Its style key is Button, so a selector on its own type matches nothing. -->
+  <Style Selector="Button:confirming">
+    <Setter Property="Background" Value="{DynamicResource ThemeConfirmButtonBrush}" />
+  </Style>
+  <Style Selector="Button:confirming:disabled">
+    <Setter Property="Opacity" Value="0.7" />
+  </Style>
+  <Style Selector="Button:confirming:pointerover">
+    <Setter Property="Background" Value="{DynamicResource ThemeConfirmButtonHoveredBrush}" />
+  </Style>
+  <Style Selector="Button:confirming:pressed">
+    <Setter Property="Background" Value="{DynamicResource ThemeConfirmButtonPressedBrush}" />
+  </Style>
 </Styles>
