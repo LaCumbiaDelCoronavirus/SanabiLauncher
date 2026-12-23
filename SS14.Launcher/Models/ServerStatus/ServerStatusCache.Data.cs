@@ -1,9 +1,11 @@
 using System;
+using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Toolkit.Mvvm.ComponentModel;
 using Sanabi.Framework.Data;
 using Sanabi.Framework.Misc.Net;
+using Serilog;
 
 namespace SS14.Launcher.Models.ServerStatus;
 
@@ -49,6 +51,11 @@ public sealed class ServerStatusData : ObservableObject, IServerStatusData
     /// </summary>
     public async Task UpdateMiscData()
     {
+        // Footprint: the host is looked up once until a refresh, so a failed lookup is not retried by re-expanding.
+        // Vanilla does no lookup. Don't look up more often than that: each one can be a DNS query.
+        if (_hostLookedUp)
+            return;
+
         TrueAddress = "Fetching host…";
 
         // ICMP/other probing is permanently disabled. The only thing this method may do is a display-only DNS
@@ -60,9 +67,15 @@ public sealed class ServerStatusData : ObservableObject, IServerStatusData
             return;
         }
 
+        _hostLookedUp = true; // Before the lookup, so that one still running isn't started again.
         await UpdateTrueIp();
         MiscDataUpdateCallback?.Invoke();
     }
+
+    /// <summary>
+    ///     Lets the next <see cref="UpdateMiscData"/> look up the host again. For a refresh.
+    /// </summary>
+    public void ForgetHostLookup() => _hostLookedUp = false;
 
     private async Task UpdateTrueIp()
     {
@@ -73,7 +86,18 @@ public sealed class ServerStatusData : ObservableObject, IServerStatusData
             return;
         }
 
-        if (await NetHelpers.TryParseHostToIp(uri.Host, forgiving: true) is not { } ipAddress)
+        IPAddress? ipAddress;
+        try
+        {
+            ipAddress = await ResolveHost(uri.Host);
+        }
+        catch (Exception e)
+        {
+            Log.Debug(e, "Host lookup of {Host} failed", uri.Host);
+            ipAddress = null;
+        }
+
+        if (ipAddress == null)
         {
             TrueAddress = "ERR [couldn't get host IP]";
             return;
@@ -83,12 +107,17 @@ public sealed class ServerStatusData : ObservableObject, IServerStatusData
             TrueAddress = $"{ipAddress}:{Global.DefaultServerPort} [unspecified port; defaulting to {Global.DefaultServerPort}]";
         else
             TrueAddress = $"{ipAddress}:{uri.Port}";
-
-        TrueAddressResolved = true;
     }
 
     public Action? MiscDataUpdateCallback = null;
-    public bool TrueAddressResolved = false;
+    private bool _hostLookedUp;
+
+    /// <summary>
+    ///     Replaced by tests, which count the lookups.
+    /// </summary>
+    internal Func<string, Task<IPAddress?>> ResolveHost { get; set; } =
+        host => NetHelpers.TryParseHostToIp(host, forgiving: true);
+
     public string TrueAddress = "Fetching host…"; // Display-only: actual IP where Address may be a site. Resolved on expand; never probed/pinged.
 
     /// <summary>

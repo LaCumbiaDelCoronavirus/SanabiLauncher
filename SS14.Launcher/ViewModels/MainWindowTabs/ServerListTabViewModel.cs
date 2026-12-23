@@ -2,11 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
+using System.Linq;
 using System.Reactive.Linq;
 using ReactiveUI;
 using ReactiveUI.Fody.Helpers;
 using Splat;
 using SS14.Launcher.Localization;
+using SS14.Launcher.Models;
 using SS14.Launcher.Models.Data;
 using SS14.Launcher.Models.ServerStatus;
 using SS14.Launcher.Utility;
@@ -20,7 +22,13 @@ public class ServerListTabViewModel : MainWindowTabViewModel
     private readonly MainWindowViewModel _windowVm;
     private readonly ServerListCache _serverListCache;
 
-    public ObservableCollection<ServerEntryViewModel> SearchedServers { get; } = new();
+    public ObservableCollection<ServerEntryViewModel> SearchedServers => _searchedServers;
+    private readonly SanabiResetCollection<ServerEntryViewModel> _searchedServers = new();
+
+    /// <summary>
+    ///     The view model of every server searched up so far, so that searching and filtering keeps entries open.
+    /// </summary>
+    private readonly Dictionary<ServerStatusData, ServerEntryViewModel> _entries = new();
 
     private string? _searchString;
 
@@ -73,14 +81,20 @@ public class ServerListTabViewModel : MainWindowTabViewModel
     public ServerListFiltersViewModel Filters { get; }
 
     public ServerListTabViewModel(MainWindowViewModel windowVm, DataManager dataManager)
+        : this(windowVm, dataManager, Locator.Current.GetRequiredService<ServerListCache>())
+    {
+    }
+
+    internal ServerListTabViewModel(MainWindowViewModel windowVm, DataManager dataManager,
+        ServerListCache serverListCache)
     {
         _dataManager = dataManager;
 
-        Filters = new ServerListFiltersViewModel(windowVm.Cfg, _loc);
+        Filters = new ServerListFiltersViewModel(dataManager, _loc);
         Filters.FiltersUpdated += FiltersOnFiltersUpdated;
 
         _windowVm = windowVm;
-        _serverListCache = Locator.Current.GetRequiredService<ServerListCache>();
+        _serverListCache = serverListCache;
 
         _serverListCache.AllServers.CollectionChanged += ServerListUpdated;
 
@@ -123,12 +137,14 @@ public class ServerListTabViewModel : MainWindowTabViewModel
 
     private void ServerListUpdated(object? sender, NotifyCollectionChangedEventArgs notifyCollectionChangedEventArgs)
     {
+        // The list only changes as a whole, and new data needs new view models.
+        _entries.Clear();
         Filters.UpdatePresentFilters(_serverListCache.AllServers);
 
         UpdateSearchedList();
     }
 
-    private void UpdateSearchedList()
+    internal void UpdateSearchedList()
     {
         var sortList = new List<ServerStatusData>();
 
@@ -144,14 +160,20 @@ public class ServerListTabViewModel : MainWindowTabViewModel
 
         sortList.Sort(ServerSortComparer.Instance);
 
-        SearchedServers.Clear();
-        foreach (var server in sortList)
-        {
-            var vm = new ServerEntryViewModel(_windowVm, server, _serverListCache, _windowVm.Cfg);
-            SearchedServers.Add(vm);
-        }
+        _searchedServers.ReplaceAll(sortList.Select(ResolveEntry).ToList());
 
         this.RaisePropertyChanged(nameof(ListText));
+    }
+
+    private ServerEntryViewModel ResolveEntry(ServerStatusData server)
+    {
+        if (!_entries.TryGetValue(server, out var entry))
+        {
+            entry = new ServerEntryViewModel(_windowVm, server, _serverListCache, _dataManager);
+            _entries.Add(server, entry);
+        }
+
+        return entry;
     }
 
     private bool DoesSearchMatch(ServerStatusData data)

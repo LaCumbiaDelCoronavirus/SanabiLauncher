@@ -10,6 +10,9 @@ namespace SS14.Launcher.Views.MainWindowTabs;
 
 public partial class ServerEntryView : UserControl
 {
+    private ObservableRecipient? _activeViewModel;
+    private bool _isAttached;
+
     public ServerEntryView()
     {
         InitializeComponent();
@@ -45,15 +48,41 @@ public partial class ServerEntryView : UserControl
     {
         base.OnAttachedToVisualTree(e);
 
-        if (DataContext is ObservableRecipient r)
-            r.IsActive = true;
+        _isAttached = true;
+        UpdateActiveViewModel();
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnDetachedFromVisualTree(e);
 
-        if (DataContext is ObservableRecipient r)
-            r.IsActive = false;
+        _isAttached = false;
+        UpdateActiveViewModel();
+    }
+
+    protected override void OnDataContextChanged(EventArgs e)
+    {
+        base.OnDataContextChanged(e);
+
+        UpdateActiveViewModel();
+    }
+
+    /// <summary>
+    ///     Only the view model on screen is active. The one activated is remembered, as the data context may already
+    ///         be another by the time it has to be deactivated.
+    /// </summary>
+    private void UpdateActiveViewModel()
+    {
+        var shown = _isAttached ? DataContext as ObservableRecipient : null;
+        if (ReferenceEquals(shown, _activeViewModel))
+            return;
+
+        if (_activeViewModel != null)
+            _activeViewModel.IsActive = false;
+
+        _activeViewModel = shown;
+
+        if (shown != null)
+            shown.IsActive = true;
     }
 }

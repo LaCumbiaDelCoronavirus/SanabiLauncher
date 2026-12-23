@@ -261,6 +261,7 @@ public sealed class ServerStatusCache : IServerSource
             datum.Data.StatusInfo = ServerStatusInfoCode.NotFetched;
             datum.Data.Links = null;
             datum.Data.Description = null;
+            datum.Data.ForgetHostLookup();
 
             UpdateStatusFor(datum);
         }

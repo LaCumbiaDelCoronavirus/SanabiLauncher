@@ -28,12 +28,6 @@ public sealed class ServerEntryViewModel : ObservableRecipient, IRecipient<Favor
         _windowVm = windowVm;
         _cacheData = cacheData;
         _serverSource = serverSource;
-
-        cacheData.MiscDataUpdateCallback += () =>
-        {
-            OnPropertyChanged(nameof(TrueAddress));
-            OnPropertyChanged(nameof(DisplayedPing));
-        };
     }
 
     public ServerEntryViewModel(
@@ -74,8 +68,12 @@ public sealed class ServerEntryViewModel : ObservableRecipient, IRecipient<Favor
         get => _isExpanded;
         set
         {
+            // The view writes the value again when it is reattached, that must not count as expanding.
+            if (_isExpanded == value)
+                return;
+
             _isExpanded = value;
-            CheckUpdateInfo();
+            CheckUpdateInfo(retryFailed: true);
         }
     }
 
@@ -215,7 +213,8 @@ public sealed class ServerEntryViewModel : ObservableRecipient, IRecipient<Favor
         OnPropertyChanged(nameof(FavoriteButtonText));
     }
 
-    private void CheckUpdateInfo()
+    /// <param name="retryFailed">Whether an info request that failed before is sent again.</param>
+    private void CheckUpdateInfo(bool retryFailed)
     {
         if (!IsExpanded)
             return;
@@ -226,10 +225,9 @@ public sealed class ServerEntryViewModel : ObservableRecipient, IRecipient<Favor
         if (_cacheData.Status != ServerStatusCode.Online)
             return;
 
-        if (_cacheData.StatusInfo is not (ServerStatusInfoCode.NotFetched or ServerStatusInfoCode.Error))
-            return;
-
-        _serverSource.UpdateInfoFor(_cacheData);
+        if (_cacheData.StatusInfo == ServerStatusInfoCode.NotFetched
+            || retryFailed && _cacheData.StatusInfo == ServerStatusInfoCode.Error)
+            _serverSource.UpdateInfoFor(_cacheData);
     }
 
     protected override void OnActivated()
@@ -237,6 +235,15 @@ public sealed class ServerEntryViewModel : ObservableRecipient, IRecipient<Favor
         base.OnActivated();
 
         _cacheData.PropertyChanged += OnCacheDataOnPropertyChanged;
+        _cacheData.MiscDataUpdateCallback += OnMiscDataUpdated;
+
+        // Anything may have changed while nobody was listening.
+        OnPropertyChanged(string.Empty);
+
+        // Footprint: coming back into view sends nothing for details already asked for, so an open entry may show
+        // older details, or a failure, until refresh. Vanilla keeps no entry across a re-filter. Only a request a
+        // refresh left owing (NotFetched) is sent; don't retry failed ones here.
+        CheckUpdateInfo(retryFailed: false);
     }
 
     protected override void OnDeactivated()
@@ -244,6 +251,13 @@ public sealed class ServerEntryViewModel : ObservableRecipient, IRecipient<Favor
         base.OnDeactivated();
 
         _cacheData.PropertyChanged -= OnCacheDataOnPropertyChanged;
+        _cacheData.MiscDataUpdateCallback -= OnMiscDataUpdated;
+    }
+
+    private void OnMiscDataUpdated()
+    {
+        OnPropertyChanged(nameof(TrueAddress));
+        OnPropertyChanged(nameof(DisplayedPing));
     }
 
     private void OnCacheDataOnPropertyChanged(object? _, PropertyChangedEventArgs args)
@@ -270,7 +284,7 @@ public sealed class ServerEntryViewModel : ObservableRecipient, IRecipient<Favor
                 OnPropertyChanged(nameof(PlayerCountString));
                 OnPropertyChanged(nameof(Description));
                 OnPropertyChanged(nameof(HaveData));
-                CheckUpdateInfo();
+                CheckUpdateInfo(retryFailed: true);
                 break;
 
             case nameof(IServerStatusData.Name):

@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using System.Collections.Specialized;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -34,7 +33,7 @@ public sealed class ServerListCache : ReactiveObject, IServerSource
     private CancellationTokenSource? _refreshCancel;
 
     public ObservableCollection<ServerStatusData> AllServers => _allServers;
-    private readonly ServerListCollection _allServers = new();
+    private readonly SanabiResetCollection<ServerStatusData> _allServers = new();
 
     [Reactive]
     public RefreshListStatus Status { get; private set; } = RefreshListStatus.NotUpdated;
@@ -145,7 +144,7 @@ public sealed class ServerListCache : ReactiveObject, IServerSource
         var servers = MergeResponses(requests, out var allSucceeded);
         Status = RefreshListStatus.UpdatingMaster;
 
-        _allServers.AddItems(servers);
+        _allServers.ReplaceAll(servers); // Still empty from the start of this refresh.
 
         if (_allServers.Count == 0)
             // We did not get any servers
@@ -254,19 +253,6 @@ public sealed class ServerListCache : ReactiveObject, IServerSource
         ServerStatusCache.UpdateInfoForCore(
             statusData,
             async token => await _hubApi.GetServerInfo(statusData.Address, statusData.HubAddress, token));
-    }
-
-    private sealed class ServerListCollection : ObservableCollection<ServerStatusData>
-    {
-        public void AddItems(IEnumerable<ServerStatusData> items)
-        {
-            foreach (var item in items)
-            {
-                Items.Add(item);
-            }
-
-            OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
-        }
     }
 }
 
