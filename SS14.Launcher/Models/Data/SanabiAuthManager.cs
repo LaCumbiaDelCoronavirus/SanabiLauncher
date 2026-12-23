@@ -119,7 +119,8 @@ public static class SanabiAuthManager
 
     /// <summary>
     ///     Makes the info for a URL the user typed. Fails unless it is an absolute HTTP(S) URL without the
-    ///         characters that separate the stored auth server list.
+    ///         characters that separate the stored auth server list. The official server comes with its fallback host,
+    ///         as in vanilla.
     /// </summary>
     public static bool TryGetInfoFromUrl(string? url, [NotNullWhen(true)] out AuthServerInfo? authServerInfo)
     {
@@ -133,7 +134,8 @@ public static class SanabiAuthManager
             || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
             return false;
 
-        authServerInfo = new(new([EnsureAuthStringEndsInPath(trimmed)]));
+        var isOfficial = NormalizeAuthUrl(trimmed) == NormalizeAuthUrl(ConfigConstants.AuthUrl.Urls[0]);
+        authServerInfo = new(isOfficial ? ConfigConstants.AuthUrl : new([EnsureAuthStringEndsInPath(trimmed)]));
         return true;
     }
 }

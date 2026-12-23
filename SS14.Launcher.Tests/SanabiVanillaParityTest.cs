@@ -108,9 +108,8 @@ public sealed class SanabiVanillaParityTest
             // use launcher-data assets). The vanilla launcher-info request is reissued by the mimic.
             ["launcher-data.cdn.spacestation14.com"] = "mutating/auto: launcher-info moved to game.klovnstation.org (+ assets base dropped); mimicry reissues vanilla",
 
-            // Negative: the fork's launcher-info is a single host with no launcher-data fallback, so the fallback
-            // host is never contacted either.
-            ["launcher-data.fallback.cdn.spacestation14.com"] = "negative: no launcher-data fallback (single-host launcher-info)",
+            // Not in ConfigConstants either: the fork's own launcher-info has a single host.
+            ["launcher-data.fallback.cdn.spacestation14.com"] = "mutating/auto: fallback of the above; mimicry asks it when vanilla would",
         };
 
     /// <summary>
@@ -185,6 +184,7 @@ public sealed class SanabiVanillaParityTest
         // request. This ties every auto mutation to the exact mimic that hides it, so removing the mimic entry
         // (or adding a new un-masked auto mutation) fails here.
         var mimicHosts = SanabiUpstreamMimicry.UpstreamStartupRequests
+            .SelectMany(urls => urls.Urls)
             .Select(u => new Uri(u).Host)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 

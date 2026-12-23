@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Serilog;
 using SS14.Launcher.Models.Data;
+using SS14.Launcher.Utility;
 using Sanabi.Framework.Data;
 
 namespace SS14.Launcher;
@@ -25,11 +26,14 @@ namespace SS14.Launcher;
 /// </remarks>
 public sealed class SanabiUpstreamMimicry
 {
-    // Upstream's primary launcher-info URL. Deliberately upstream's host, not the fork's — the fork's
-    // ConfigConstants no longer references launcher-data.cdn at all.
-    public static readonly string[] UpstreamStartupRequests =
+    // Upstream's launcher-info URL with its fallback host, asked like upstream does. Deliberately upstream's host, not
+    // the fork's — the fork's ConfigConstants no longer references launcher-data.cdn at all.
+    public static readonly UrlFallbackSet[] UpstreamStartupRequests =
     [
-        "https://launcher-data.cdn.spacestation14.com/info.json",
+        new([
+            "https://launcher-data.cdn.spacestation14.com/info.json",
+            "https://launcher-data.fallback.cdn.spacestation14.com/info.json",
+        ]),
     ];
 
     private readonly HttpClient _httpClient;
@@ -60,12 +64,12 @@ public sealed class SanabiUpstreamMimicry
 
     public async Task FireStartupRequestsAsync()
     {
-        foreach (var url in UpstreamStartupRequests)
+        foreach (var urls in UpstreamStartupRequests)
         {
             try
             {
                 using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-                using var response = await _httpClient.GetAsync(url, cts.Token).ConfigureAwait(false);
+                using var response = await urls.GetAsync(_httpClient, cts.Token).ConfigureAwait(false);
 
                 // Read and drop the body so the transfer looks like upstream actually consuming info.json, not a
                 // headers-only probe.
