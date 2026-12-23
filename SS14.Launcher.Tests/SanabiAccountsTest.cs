@@ -249,6 +249,7 @@ public sealed class SanabiAccountsTest
     [TestCase("username", """{"username":"user","userId":null,"password":"pass","tfaCode":null}""")]
     [TestCase("userId",
         """{"username":null,"userId":"11111111-2222-3333-4444-555555555555","password":"pass","tfaCode":null}""")]
+    [TestCase("stored", """{"username":"user","userId":null,"password":"pass","tfaCode":null}""")]
     [TestCase("tfa", """{"username":"user","userId":null,"password":"pass","tfaCode":"123456"}""")]
     public async Task LoginRequestBodyIsTheVanillaLaunchers(string form, string expected)
     {
@@ -258,6 +259,7 @@ public sealed class SanabiAccountsTest
             "username" => new AuthApi.AuthenticateRequest("user", "pass", server),
             "userId" => new AuthApi.AuthenticateRequest(
                 Guid.Parse("11111111-2222-3333-4444-555555555555"), "pass", server),
+            "stored" => new AuthApi.AuthenticateRequest("user", "pass", server) { StoredAccountId = Guid.NewGuid() },
             _ => new AuthApi.AuthenticateRequest("user", "pass", server) { TfaCode = "123456" },
         };
 

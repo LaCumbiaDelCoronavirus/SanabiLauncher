@@ -264,16 +264,38 @@ public sealed class LoginManager : ReactiveObject
     {
         EnsureAuthServersLoaded(account);
 
-        var savedUrls = account.SupportedAuthServers!
-            .SelectMany(server => server.UrlSet.Urls)
-            .Select(SanabiAuthManager.EnsureAuthStringEndsInPath);
-
-        if (savedUrls.Intersect(loggedInThrough.UrlSet.Urls.Select(SanabiAuthManager.EnsureAuthStringEndsInPath)).Any())
+        if (UsesAuthServer(account, loggedInThrough))
             return;
 
         account.SupportedAuthServers = [loggedInThrough];
         SaveAuthServer(account.UserId, loggedInThrough);
     }
+
+    /// <summary>
+    ///     Finds the stored account a user name typed on the login screen belongs to, and loads its settings.
+    /// </summary>
+    /// <returns>Null if there is none on that auth server: the same name elsewhere is another account.</returns>
+    public LoggedInAccount? FindStoredAccount(string username, AuthServerInfo authServer)
+    {
+        foreach (var account in _logins.Items)
+        {
+            if (!string.Equals(account.Username, username.Trim(), StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            EnsureAuthServersLoaded(account);
+            if (UsesAuthServer(account, authServer))
+                return account;
+        }
+
+        return null;
+    }
+
+    private static bool UsesAuthServer(LoggedInAccount account, AuthServerInfo authServer)
+        => account.SupportedAuthServers!
+            .SelectMany(server => server.UrlSet.Urls)
+            .Select(SanabiAuthManager.NormalizeAuthUrl)
+            .Intersect(authServer.UrlSet.Urls.Select(SanabiAuthManager.NormalizeAuthUrl))
+            .Any();
 
     private void SaveAuthServer(Guid userId, AuthServerInfo authServerInfo)
         => _dataManager.SetAccountCVar(SanabiAccountCVars.AuthServers, userId, SanabiAuthManager.SerializeAuthServerDataString(authServerInfo));

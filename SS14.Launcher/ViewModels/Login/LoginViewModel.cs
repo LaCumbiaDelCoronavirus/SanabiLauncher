@@ -49,7 +49,10 @@ public class LoginViewModel : BaseLoginViewModel
         Busy = true;
         try
         {
-            var request = new AuthApi.AuthenticateRequest(EditingUsername, EditingPassword, authServer);
+            var request = new AuthApi.AuthenticateRequest(EditingUsername, EditingPassword, authServer)
+            {
+                StoredAccountId = _loginMgr.FindStoredAccount(EditingUsername, authServer)?.UserId,
+            };
 
             var resp = await _authApi.AuthenticateAsync(request);
 

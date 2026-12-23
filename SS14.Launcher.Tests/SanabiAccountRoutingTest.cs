@@ -250,7 +250,158 @@ public sealed class SanabiAccountRoutingTest
         Assert.That(Account(ids["down"]).Status, Is.EqualTo(AccountLoginStatus.Unsure), "Blocked isn't expired.");
     }
 
+    /// <summary>
+    ///     Looks at every step of a switch, as a download thread could at any moment.
+    /// </summary>
+    [Test]
+    public async Task SwitchingAccountsNeverMixesTheirIdentities()
+    {
+        Guid first = Guid.Empty, second = Guid.Empty;
+        SanabiProxyProfile firstProfile = StartProxy("first"), secondProfile = StartProxy("second");
+        Start(cfg =>
+        {
+            first = AddAccount(cfg, "first", firstProfile);
+            second = AddAccount(cfg, "second", secondProfile);
+        });
+        _logins.SetActiveAccountById(first);
+        await _proxyManager.EnsureTrafficAllowedAsync(CancellationToken.None);
+
+        var routes = new List<Task<SanabiLauncherRoute>>();
+        void Probe() => routes.Add(_proxyManager.GetRouteAsync(accountId: null, CancellationToken.None).AsTask());
+        _logins.PropertyChanged += (_, _) => Probe();
+        _logins.BeforeActiveAccountUpdate += _ => Probe();
+        _cfg.OnSpoofedFingerprintRegenerated += Probe;
+        _logins.AfterActiveAccountUpdate += _ => Probe();
+        _logins.SetActiveAccountById(second);
+
+        var seen = (await Task.WhenAll(routes).WaitAsync(Timeout))
+            .Select(route => (route.Proxy!.Port, route.Identity!.Fingerprint)).ToArray();
+        Assert.That(seen, Has.Length.EqualTo(4));
+        Assert.That(seen.Distinct(), Is.SubsetOf(new[]
+        {
+            (firstProfile.Launcher!.Port, (string?)Fingerprint(first)),
+            (secondProfile.Launcher!.Port, Fingerprint(second)),
+        }));
+        Assert.That(seen[^1].Fingerprint, Is.EqualTo(Fingerprint(second)));
+    }
+
+    [Test]
+    public async Task FingerprintSettingsApplyToTheNextRequest()
+    {
+        var id = Guid.Empty;
+        Start(cfg => id = AddAccount(cfg, "account", StartProxy("account")));
+        _logins.SetActiveAccountById(id);
+        Assert.That(await SentFingerprintAsync(), Is.EqualTo(Fingerprint(id)));
+
+        _cfg.SetAccountCVar(SanabiAccountCVars.SpoofingSeed, id, 42L);
+        _cfg.RegenerateSpoofedFingerprint();
+        Assert.That(await SentFingerprintAsync(), Is.EqualTo(Fingerprint(id)));
+
+        _cfg.SetCVar(SanabiCVars.PassSpoofedFingerprint, false);
+        Assert.That(await SentFingerprintAsync(), Is.EqualTo(_cfg.GetCVar(CVars.Fingerprint)));
+
+        _cfg.SetCVar(SanabiCVars.PassFingerprint, false);
+        Assert.That(await SentFingerprintAsync(), Is.Null);
+
+        async Task<string?> SentFingerprintAsync()
+            => (await _proxyManager.GetRouteAsync(accountId: null, CancellationToken.None)).Identity!.Fingerprint;
+    }
+
+    [Test]
+    public async Task OnlyAFailureOfTheProfileInUseChecksItAgain()
+    {
+        Guid active = Guid.Empty, inactive = Guid.Empty;
+        Start(cfg =>
+        {
+            active = AddAccount(cfg, "active", StartProxy("active"));
+            inactive = AddAccount(cfg, "inactive", StartProxy("inactive"));
+        });
+        _logins.SetActiveAccountById(active);
+        _logins.EnsureAuthServersLoaded(Account(inactive));
+        var ownRoute = await _proxyManager.GetRouteAsync(accountId: null, CancellationToken.None);
+        var otherRoute = await _proxyManager.GetRouteAsync(inactive, CancellationToken.None);
+        await WaitForAsync(() => !_proxyManager.IsChecking);
+        var checkedAt = _proxyManager.LastChecked;
+
+        _proxyManager.ReportPossibleFailure(otherRoute);
+        await Task.Delay(300);
+        Assert.That(_proxyManager.LastChecked, Is.EqualTo(checkedAt));
+
+        _proxyManager.ReportPossibleFailure(ownRoute);
+        await WaitForAsync(() => _proxyManager.LastChecked != checkedAt);
+    }
+
+    [Test]
+    public async Task LoggingInByNameUsesTheStoredAccountsProxyAndFingerprint([Values] bool twoFactor)
+    {
+        Guid other = Guid.Empty, stored = Guid.Empty;
+        Start(cfg =>
+        {
+            // The same name on another auth server is somebody else.
+            AddAccount(cfg, "Stored", StartProxy("elsewhere"), authServer: "https://elsewhere.invalid/");
+            other = AddAccount(cfg, "other", StartProxy("other"));
+            stored = AddAccount(cfg, "Stored", StartProxy("stored"));
+        });
+        _logins.SetActiveAccountById(other);
+        _auth.LoginAnswer = stored;
+
+        BaseLoginViewModel screen;
+        if (twoFactor)
+        {
+            var server = new AuthServerInfo(new([_auth.Url]));
+            var request = new AuthApi.AuthenticateRequest("sTORED", "pass", server)
+            {
+                StoredAccountId = _logins.FindStoredAccount("sTORED", server)!.UserId,
+            };
+            var twoFactorScreen = new AuthTfaViewModel(null!, request, _logins, _authApi, _cfg) { Code = "123456" };
+            twoFactorScreen.ConfirmTfa();
+            screen = twoFactorScreen;
+        }
+        else
+        {
+            screen = LogInByName("sTORED");
+        }
+
+        await WaitForAsync(() => !screen.Busy);
+        Assert.That(_auth.Requests.Select(request => (request.Via, request.Path, request.Fingerprint)).Take(2), Is.EqualTo(new[]
+        {
+            ("stored", "authenticate", Fingerprint(stored)),
+            ("stored", "logout", Fingerprint(stored)),
+        }));
+        Assert.That(_auth.Requests.Select(request => request.Via), Has.All.EqualTo("stored"));
+    }
+
+    [Test]
+    public async Task LoggingInByNameToAnotherAuthServerIgnoresTheStoredAccount()
+    {
+        Guid other = Guid.Empty;
+        Start(cfg =>
+        {
+            other = AddAccount(cfg, "other", StartProxy("other"));
+            AddAccount(cfg, "stored", StartProxy("stored"), authServer: "https://elsewhere.invalid/");
+        });
+        _logins.SetActiveAccountById(other);
+        _auth.LoginAnswer = Guid.NewGuid();
+
+        var screen = LogInByName("stored");
+
+        await WaitForAsync(() => !screen.Busy);
+        Assert.That((_auth.Requests[0].Via, _auth.Requests[0].Fingerprint), Is.EqualTo(("other", Fingerprint(other))));
+    }
+
     // HELPERS
+
+    private LoginViewModel LogInByName(string name)
+    {
+        var screen = new LoginViewModel(null!, _authApi, _logins, _cfg)
+        {
+            EditingUsername = name,
+            EditingPassword = "pass",
+            EditingPrimaryAuthServer = _auth.Url,
+        };
+        screen.OnLogInButtonPressed();
+        return screen;
+    }
 
     /// <summary>
     ///     Saves the accounts and starts a launcher that has activated none of them, wired up like in Program.
@@ -280,7 +431,7 @@ public sealed class SanabiAccountRoutingTest
         _logins.Initialise();
     }
 
-    private Guid AddAccount(DataManager cfg, string name, SanabiProxyProfile? profile, int daysLeft = 30)
+    private Guid AddAccount(DataManager cfg, string name, SanabiProxyProfile? profile, int daysLeft = 30, string? authServer = null)
     {
         var id = Guid.NewGuid();
         cfg.AddLogin(new LoginInfo
@@ -290,7 +441,7 @@ public sealed class SanabiAccountRoutingTest
             Token = new LoginToken(name + "-token", DateTimeOffset.UtcNow.AddDays(daysLeft)),
         });
         cfg.AssignAccountCVars([id], typeof(SanabiAccountCVars), overwrite: false);
-        cfg.SetAccountCVar(SanabiAccountCVars.AuthServers, id, _auth.Url);
+        cfg.SetAccountCVar(SanabiAccountCVars.AuthServers, id, authServer ?? _auth.Url);
 
         if (profile != null)
         {

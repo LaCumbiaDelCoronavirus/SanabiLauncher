@@ -112,6 +112,12 @@ public static class SanabiAuthManager
     public static string EnsureAuthStringEndsInPath(string url) => url.EndsWith('/') ? url : url + '/';
 
     /// <summary>
+    ///     For comparing: the same server typed differently (upper case, default port) gives the same text.
+    /// </summary>
+    public static string NormalizeAuthUrl(string url)
+        => EnsureAuthStringEndsInPath(Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.AbsoluteUri : url);
+
+    /// <summary>
     ///     Makes the info for a URL the user typed. Fails unless it is an absolute HTTP(S) URL without the
     ///         characters that separate the stored auth server list.
     /// </summary>

@@ -73,8 +73,7 @@ public sealed class AuthApi
         {
             var authUrl = request.AuthServerInfo.GetAuthUrl();
 
-            // Only a stored account logs in again by its ID.
-            using var resp = await PostAsync(authUrl, request, request.UserId);
+            using var resp = await PostAsync(authUrl, request, request.StoredAccountId ?? request.UserId);
 
             if (resp.IsSuccessStatusCode)
             {
@@ -310,6 +309,12 @@ public sealed class AuthApi
     // the URL, so it is never serialized.
     public sealed record AuthenticateRequest(string? Username, Guid? UserId, string Password, [property: JsonIgnore] AuthServerInfo AuthServerInfo, string? TfaCode = null)
     {
+        /// <summary>
+        ///     The stored account a user name belongs to, if any: decides the proxy and fingerprint. Never sent, as
+        ///         vanilla sends no user ID along with a name.
+        /// </summary>
+        [JsonIgnore] public Guid? StoredAccountId { get; init; }
+
         public AuthenticateRequest(string username, string password, AuthServerInfo authServerInfo) : this(username, null, password, authServerInfo, null)
         {
 
