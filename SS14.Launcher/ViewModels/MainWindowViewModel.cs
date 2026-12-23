@@ -223,19 +223,7 @@ public sealed class MainWindowViewModel : ViewModelBase, IErrorOverlayOwner
 
         // The launcher info is retried for longer than anyone should look at the busy screen. The check carries on
         // behind it, and still shows the "out of date" overlay if it turns out to be needed.
-        await Task.WhenAny(CheckLauncherUpdateAndLogErrors(), Task.Delay(TimeSpan.FromSeconds(4.5)));
-    }
-
-    private async Task CheckLauncherUpdateAndLogErrors()
-    {
-        try
-        {
-            await SCRISK_CheckLauncherUpdate();
-        }
-        catch (Exception e)
-        {
-            Log.Error(e, "Failed to check for launcher updates");
-        }
+        await SanabiBoundedWait.RunAsync(SCRISK_CheckLauncherUpdate, TimeSpan.FromSeconds(4.5));
     }
 
     public void SetLoginMenuShowing(bool value, bool switchViewmodelToLogin = true)
