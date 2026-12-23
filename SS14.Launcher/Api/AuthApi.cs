@@ -322,7 +322,9 @@ public sealed class AuthApi
         }
     }
 
-    public sealed record AuthenticateRequest(string? Username, Guid? UserId, string Password, AuthServerInfo AuthServerInfo, string? TfaCode = null)
+    // Footprint: this is the login request body, which must stay the vanilla launcher's. AuthServerInfo only picks
+    // the URL, so it is never serialized.
+    public sealed record AuthenticateRequest(string? Username, Guid? UserId, string Password, [property: JsonIgnore] AuthServerInfo AuthServerInfo, string? TfaCode = null)
     {
         public AuthenticateRequest(string username, string password, AuthServerInfo authServerInfo) : this(username, null, password, authServerInfo, null)
         {
