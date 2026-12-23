@@ -188,40 +188,29 @@ public sealed partial class Updater
 
         Status = UpdateStatus.FetchingClientManifest;
 
-        // Checked at the same time to save a round trip, it's only needed if there turns out to be something to download.
-        using var protocolCancel = CancellationTokenSource.CreateLinkedTokenSource(cancel);
-        var protocolCheck = _session.RetryAsync("checking download protocol", attempt => attempt.SendAsync(async token =>
-        {
-            await CheckManifestDownloadServerProtocolVersions(buildInfo.ManifestDownloadUrl, token);
-            return new HttpResponseMessage();
-        }), protocolCancel.Token);
+        var manifest = await _session.RetryAsync(
+            "fetching content manifest",
+            attempt => ManifestFetchContentManifest(buildInfo, attempt),
+            cancel);
 
         try
         {
-            var manifest = await _session.RetryAsync(
-                "fetching content manifest",
-                attempt => ManifestFetchContentManifest(buildInfo, attempt),
-                cancel);
-
-            var toDownload = ManifestCalculateFilesToDownload(manifest, con, new Stopwatch());
-            if (toDownload.Count > 0)
+            // Footprint: checking this while fetching the manifest would save a round trip, but vanilla sends OPTIONS only
+            // after reading the manifest, and only if files are missing.
+            await _session.RetryAsync("checking download protocol", attempt => attempt.SendAsync(async token =>
             {
-                await protocolCheck;
+                await CheckManifestDownloadServerProtocolVersions(buildInfo.ManifestDownloadUrl, token);
+                return new HttpResponseMessage();
+            }), cancel);
 
-                Status = UpdateStatus.DownloadingClientUpdate;
-                await DownloadBlobsAsync(buildInfo, con, manifest, toDownload, cancel);
-                Progress = null;
-            }
-
-            _prefetchedManifest = manifest;
-        }
-        finally
-        {
-            await protocolCancel.CancelAsync();
-            await ((Task)protocolCheck).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            Status = UpdateStatus.DownloadingClientUpdate;
+            await DownloadBlobsAsync(buildInfo, con, manifest, toDownload, cancel);
+            Progress = null;
         }
     }
 
+
+        _prefetchedManifest = manifest;
     /// <summary>
     ///     Call right before committing the transaction that installed what was prefetched: the blobs are part of a real
     ///         version now and no longer need protecting.

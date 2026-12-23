@@ -143,6 +143,8 @@ directly: `HttpClient` has no timeout once the headers are in, so a dropped VPN 
   commits them about every second *before* the upstream transaction that installs the version, which then finds nothing
   missing. `BatchQueue` shuffles files and lets idle connections steal work, as file sizes are unknown and very uneven.
   Self-hosting game servers (`Acz`) get few connections: they only handle 5 requests at once by default.
+- **As in vanilla**, `OPTIONS` is sent after reading the manifest and only if files are missing, and there are no conditional
+  requests (`If-None-Match`).
 - **`SanabiNetworkWatcher`** — hooked into `HappyEyeballsHttp`. Closes connections whose local address disappeared (VPN
   went down), remembers working DNS answers, avoids addresses that connect but never answer.
 - **`SanabiDownloadPriority`** — while a download runs with `SanabiCVars.PrioritiseDownloads` on, new background traffic
