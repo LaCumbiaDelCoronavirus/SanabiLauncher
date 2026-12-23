@@ -121,6 +121,8 @@ static async Task<ServerBuildInformation> FetchBuildInfoAsync(string address)
     var info = await http.GetFromJsonAsync<ServerInfo>(UriHelper.GetServerInfoAddress(uri));
     var build = info?.BuildInformation ?? throw new InvalidDataException("Server has no build information");
 
+    build.ServerHost = uri.Host;
+
     // Same as Connector does for servers that host their own content.
     if (build.Acz)
     {

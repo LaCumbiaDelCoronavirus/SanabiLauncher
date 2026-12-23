@@ -621,6 +621,10 @@ public partial class Connector : ReactiveObject
                     info.BuildInformation.ManifestDownloadUrl = new Uri(apiAddress, "download").ToString();
                 }
             }
+
+            if (info.BuildInformation != null)
+                info.BuildInformation.ServerHost = parsedAddress.Host;
+
             return (info, parsedAddress, infoAddr);
         }
         catch (Exception e) when (e is JsonException or HttpRequestException or InvalidDataException)

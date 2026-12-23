@@ -29,7 +29,7 @@ using SS14.Launcher.Utility;
 namespace SS14.Launcher.Models;
 
 //
-// Downloads server content over several connections at once, storing it as it comes in.
+// Downloads server content, storing it as it comes in. Uses several connections at once, except for game servers.
 //
 // This runs *before* the transaction that installs a version. Upstream downloads inside that transaction, which loses
 // everything if the launcher dies. Here blobs are committed every moment or so, referenced by an InterruptedDownload so
@@ -40,10 +40,6 @@ public sealed partial class Updater
 {
     internal const int PrioritisedConnections = 8;
     private const int NormalConnections = 3;
-
-    // Game servers hosting their own content only process 5 requests at once by default (status.max_connections).
-    // Taking them all would make the server look offline to everybody else.
-    private const int MaximumSelfHostedConnections = 3;
 
     // Asking for fewer files than this isn't worth a request of its own.
     private const int MinimumBatchFiles = 16;
@@ -163,8 +159,13 @@ public sealed partial class Updater
         }
     }
 
-    private SanabiFileDownloader CreateFileDownloader()
-        => new(_http, _session, LauncherPaths.SanabiDownloadsPath, MaximumConnections);
+    private SanabiFileDownloader CreateContentZipDownloader(ServerBuildInformation buildInfo)
+        => new(
+            _http,
+            _session,
+            LauncherPaths.SanabiDownloadsPath,
+            MaximumConnections,
+            singleRequest: SanabiContentSource.ServesOwnZip(buildInfo));
 
     /// <summary>
     ///     Gets all content blobs of a build that aren't in the database yet. Does nothing for builds that can only be
@@ -193,7 +194,8 @@ public sealed partial class Updater
             attempt => ManifestFetchContentManifest(buildInfo, attempt),
             cancel);
 
-        try
+        var toDownload = ManifestCalculateFilesToDownload(manifest, con, new Stopwatch());
+        if (toDownload.Count > 0)
         {
             // Footprint: checking this while fetching the manifest would save a round trip, but vanilla sends OPTIONS only
             // after reading the manifest, and only if files are missing.
@@ -207,10 +209,10 @@ public sealed partial class Updater
             await DownloadBlobsAsync(buildInfo, con, manifest, toDownload, cancel);
             Progress = null;
         }
-    }
-
 
         _prefetchedManifest = manifest;
+    }
+
     /// <summary>
     ///     Call right before committing the transaction that installed what was prefetched: the blobs are part of a real
     ///         version now and no longer need protecting.
@@ -230,8 +232,12 @@ public sealed partial class Updater
         List<int> toDownload,
         CancellationToken cancel)
     {
-        var connections = buildInfo.Acz ? Math.Min(MaximumConnections, MaximumSelfHostedConnections) : MaximumConnections;
-        connections = Math.Clamp((toDownload.Count + MinimumBatchFiles - 1) / MinimumBatchFiles, 1, connections);
+        // Footprint: gives up parallel downloads from game servers, which are slower for it. Vanilla sends them one request
+        // for all missing files in ascending order. A single connection does the same, and never hangs up early as there is
+        // nobody to take over its files. Further requests are only for what is still missing after a failure.
+        var connections = SanabiContentSource.ServesOwnBlobs(buildInfo)
+            ? 1
+            : Math.Clamp((toDownload.Count + MinimumBatchFiles - 1) / MinimumBatchFiles, 1, MaximumConnections);
 
         Log.Debug(
             "Downloading {Count} missing blobs from {Url} over {Connections} connection(s)",
@@ -570,6 +576,8 @@ public sealed partial class Updater
     ///         all the music is in one place. So files are shuffled, every connection gets an equal share, and one that
     ///         runs out takes over half of what the slowest still has to do. That also means few requests, which matters
     ///         as servers can take half a second to start answering one.
+    ///
+    ///     Within a batch files are in ascending order, as in vanilla's requests.
     /// </summary>
     internal sealed class BatchQueue
     {
@@ -589,8 +597,13 @@ public sealed partial class Updater
             {
                 var start = (int)((long)shuffled.Length * i / connections);
                 var end = (int)((long)shuffled.Length * (i + 1) / connections);
-                if (start < end)
-                    _waiting.Push(new Batch(shuffled[start..end]));
+                if (start >= end)
+                    continue;
+
+                // Footprint: vanilla always asks for files in ascending order, so every request has to.
+                var batch = shuffled[start..end];
+                Array.Sort(batch);
+                _waiting.Push(new Batch(batch));
             }
         }
 

@@ -57,6 +57,12 @@ public class ServerBuildInformation
 
     [JsonInclude, JsonPropertyName("acz")]
     public bool Acz;
+
+    /// <summary>
+    ///     Host of the game server this came from, if known. Not sent by the server.
+    /// </summary>
+    [JsonIgnore]
+    public string? ServerHost;
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]

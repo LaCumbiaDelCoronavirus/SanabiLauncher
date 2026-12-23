@@ -138,11 +138,14 @@ directly: `HttpClient` has no timeout once the headers are in, so a dropped VPN 
   Report progress through the attempt, not the session: only an operation's own progress may reset its failure count.
   Local disk errors must not surface as `IOException` in there, that counts as network trouble (`SanabiDiskException`).
 - **`SanabiFileDownloader`** — engines, modules and content zips: parallel HTTP ranges, with a journal next to the partial
-  file in `LauncherPaths.SanabiDownloadsPath` so it resumes after a restart.
+  file in `LauncherPaths.SanabiDownloadsPath` so it resumes after a restart. `singleRequest` is for game servers, see below.
 - **`Updater.SanabiDownload.cs`** — manifest-based content. `SanabiPrefetchContentAsync` downloads blobs in parallel and
   commits them about every second *before* the upstream transaction that installs the version, which then finds nothing
-  missing. `BatchQueue` shuffles files and lets idle connections steal work, as file sizes are unknown and very uneven.
-  Self-hosting game servers (`Acz`) get few connections: they only handle 5 requests at once by default.
+  missing. `BatchQueue` spreads files randomly over batches and lets idle connections steal work, as file sizes are unknown
+  and very uneven. Indices inside a request are always ascending.
+- **Content from a game server looks like vanilla's download** (`SanabiContentSource` decides): one connection, one request
+  for all missing files, or one `GET` without `Range` for `client.zip`. After a failure it asks again, one request at a
+  time, only for what is still missing.
 - **As in vanilla**, `OPTIONS` is sent after reading the manifest and only if files are missing, and there are no conditional
   requests (`If-None-Match`).
 - **`SanabiNetworkWatcher`** — hooked into `HappyEyeballsHttp`. Closes connections whose local address disappeared (VPN
