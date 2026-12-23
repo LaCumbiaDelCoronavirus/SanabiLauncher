@@ -1,10 +1,18 @@
 #!/usr/bin/env bash
-cd "$(dirname "$(readlink -f "$0")")"
+cd "$(dirname "$(readlink -f "$0")")" || exit 1
 
 SUFFIX="_x64"
 if [[ $(uname -m) = "aarch64" ]] && [[ -d "bin_arm64" ]]; then
     SUFFIX="_arm64"
 fi
 
+if [[ ! -f "bin$SUFFIX/SS14.Launcher" ]]; then
+    echo "SanabiLauncher: bin$SUFFIX/SS14.Launcher is missing from $(pwd); extract the whole zip again." >&2
+    exit 1
+fi
+
+# Some archive tools drop the executable bits. Failure is fine here: the exec below reports it.
+chmod +x "bin$SUFFIX/SS14.Launcher" "bin$SUFFIX/loader/SS14.Loader" "dotnet$SUFFIX/dotnet" 2>/dev/null
+
 export DOTNET_ROOT="$(pwd)/dotnet$SUFFIX"
-exec ./bin$SUFFIX/SS14.Launcher "$@"
+exec "./bin$SUFFIX/SS14.Launcher" "$@"

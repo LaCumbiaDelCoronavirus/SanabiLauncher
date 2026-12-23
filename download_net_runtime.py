@@ -59,8 +59,12 @@ def update_netcore_runtime(platforms: List[str]) -> None:
     for platform in platforms:
         platform_runtime_cache = p(runtime_cache, platform)
         if not os.path.exists(platform_runtime_cache):
-            os.mkdir(platform_runtime_cache)
-            download_platform_runtime(platform_runtime_cache, platform)
+            # Only give the directory its real name once it is complete, so an interrupted run is retried.
+            staging = platform_runtime_cache + ".partial"
+            shutil.rmtree(staging, ignore_errors=True)
+            os.mkdir(staging)
+            download_platform_runtime(staging, platform)
+            os.rename(staging, platform_runtime_cache)
 
 
 def download_platform_runtime(dir: str, platform: str) -> None:

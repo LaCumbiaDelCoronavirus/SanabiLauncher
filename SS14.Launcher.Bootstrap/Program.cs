@@ -26,6 +26,21 @@ namespace SS14.Launcher.Bootstrap
             var dotnetDir = Path.Combine(ourDir, $"dotnet_{architecture}");
             var exeDir = Path.Combine(ourDir, $"bin_{architecture}");
 
+            // Usually means the exe was run from inside the zip, or the zip was only partly extracted.
+            // Without this check the launcher just silently fails to appear.
+            if (!File.Exists(Path.Combine(dotnetDir, "dotnet.exe"))
+                || !File.Exists(Path.Combine(exeDir, "SS14.Launcher.exe")))
+            {
+                MessageBox(
+                    0,
+                    "Some launcher files are missing.\n\nExtract the whole zip into a folder (right-click > "
+                    + "Extract All), then run SanabiLauncher.exe from that folder. If files keep disappearing, "
+                    + "check your antivirus quarantine.",
+                    "SanabiLauncher",
+                    MessageBoxIconError);
+                return;
+            }
+
             Environment.SetEnvironmentVariable("DOTNET_ROOT", dotnetDir);
             if (Array.IndexOf(args, "--debug") == -1)
             {
@@ -83,5 +98,10 @@ namespace SS14.Launcher.Bootstrap
 
         [LibraryImport("KERNEL32.dll")]
         private static partial int AllocConsole();
+
+        private const uint MessageBoxIconError = 0x10;
+
+        [LibraryImport("USER32.dll", EntryPoint = "MessageBoxW", StringMarshalling = StringMarshalling.Utf16)]
+        private static partial int MessageBox(nint window, string text, string caption, uint type);
     }
 }
