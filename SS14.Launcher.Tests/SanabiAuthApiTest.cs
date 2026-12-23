@@ -199,7 +199,9 @@ public sealed class SanabiAuthApiTest
                 return (login, login.OnLogInButtonPressed);
             case "expired":
                 var account = new LoginManager.ActiveLoginData(new LoginInfo { Username = "user" });
-                var expired = new ExpiredLoginViewModel(null!, null!, api, null!, account) { EditingPrimaryAuthServer = url };
+                account.SupportedAuthServers = []; // Loaded already, so the screen reads no settings.
+                var logins = new LoginManager(new DataManager(), api);
+                var expired = new ExpiredLoginViewModel(null!, null!, api, logins, account) { EditingPrimaryAuthServer = url };
                 return (expired, expired.OnLogInButtonPressed);
             case "register":
                 var register = new RegisterViewModel(null!, null!, api, null!)

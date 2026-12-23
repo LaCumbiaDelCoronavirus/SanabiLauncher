@@ -239,10 +239,32 @@ public sealed class LoginManager : ReactiveObject
         _dataManager.AddLogin(info);
 
         _dataManager.AssignAccountCVars([info.UserId], typeof(SanabiAccountCVars), overwrite: false);
-        _dataManager.SetAccountCVar(SanabiAccountCVars.AuthServers, info.UserId, SanabiAuthManager.SerializeAuthServerDataString(authServerInfo));
+        SaveAuthServer(info.UserId, authServerInfo);
 
         _logins.Lookup(info.UserId).Value.SetStatus(AccountLoginStatus.Available);
     }
+
+    /// <summary>
+    ///     Makes the server a stored account was just logged in through its only auth server, unless one of its URLs
+    ///         is already saved. A new token must never be sent to a server other than the one that issued it.
+    /// </summary>
+    public void AdoptAuthServer(LoggedInAccount account, AuthServerInfo loggedInThrough)
+    {
+        EnsureAuthServersLoaded(account);
+
+        var savedUrls = account.SupportedAuthServers!
+            .SelectMany(server => server.UrlSet.Urls)
+            .Select(SanabiAuthManager.EnsureAuthStringEndsInPath);
+
+        if (savedUrls.Intersect(loggedInThrough.UrlSet.Urls.Select(SanabiAuthManager.EnsureAuthStringEndsInPath)).Any())
+            return;
+
+        account.SupportedAuthServers = [loggedInThrough];
+        SaveAuthServer(account.UserId, loggedInThrough);
+    }
+
+    private void SaveAuthServer(Guid userId, AuthServerInfo authServerInfo)
+        => _dataManager.SetAccountCVar(SanabiAccountCVars.AuthServers, userId, SanabiAuthManager.SerializeAuthServerDataString(authServerInfo));
 
     public void UpdateToNewToken(LoggedInAccount account, LoginToken token)
     {
@@ -258,7 +280,8 @@ public sealed class LoginManager : ReactiveObject
     {
         // Footprint: one request per auth server, as in the vanilla launcher. A failed one is not repeated, so
         // that token stays valid on the server until it expires.
-        foreach (var authInfo in account.SupportedAuthServers ?? [])
+        EnsureAuthServersLoaded(account);
+        foreach (var authInfo in account.SupportedAuthServers!)
             await _authApi.LogoutTokenAsync(account.LoginInfo.Token.Token, authInfo);
 
         _dataManager.RemoveLogin(account.LoginInfo);

@@ -1,3 +1,4 @@
+using System.Linq;
 using ReactiveUI.Fody.Helpers;
 using SS14.Launcher.Api;
 using SS14.Launcher.Models.Data;
@@ -23,6 +24,11 @@ public class ExpiredLoginViewModel : BaseLoginViewModel
         _authApi = authApi;
         _loginMgr = loginMgr;
         Account = account;
+
+        // The password must go to the account's own auth server, not to the official one.
+        loginMgr.EnsureAuthServersLoaded(account);
+        if (account.SupportedAuthServers!.FirstOrDefault() is { } authServer)
+            EditingPrimaryAuthServer = authServer.UrlSet.Urls[0];
     }
 
     [Reactive] public string EditingPassword { get; set; } = "";

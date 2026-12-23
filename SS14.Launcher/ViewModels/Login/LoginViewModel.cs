@@ -89,6 +89,9 @@ public class LoginViewModel : BaseLoginViewModel
                 foreach (var oldAuthServerInfo in oldLogin.Value.SupportedAuthServers!)
                     await authApi.LogoutTokenAsync(oldLogin.Value.LoginInfo.Token.Token, oldAuthServerInfo);
 
+                // Only after the logout: the old token belongs to the servers saved until now.
+                loginMgr.AdoptAuthServer(oldLogin.Value, request.AuthServerInfo);
+
                 // Swap in the new token *before* activating: activating a still-expired account keeps the user on
                 // the login screen, which is exactly what re-logging in is supposed to get them out of.
                 loginMgr.UpdateToNewToken(oldLogin.Value, loginInfo.Token);

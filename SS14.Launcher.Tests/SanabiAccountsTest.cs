@@ -27,6 +27,7 @@ namespace SS14.Launcher.Tests;
 public sealed class SanabiAccountsTest
 {
     private const string CustomAuth = "https://custom.invalid/";
+    private const string OtherAuth = "https://other.invalid/";
 
     private static string SettingsDb
         => $"Data Source={Path.Combine(LauncherPaths.DirUserData, "settings.db")};Mode=ReadWriteCreate";
@@ -133,7 +134,7 @@ public sealed class SanabiAccountsTest
     }
 
     [Test]
-    public async Task LogoutOfAnAccountWithoutAuthServersSendsNothing()
+    public async Task LogoutOfAnAccountNotActivatedTellsItsOwnAuthServerOnce()
     {
         SaveAccounts(setup => AddAccount(setup, "custom", CustomAuth, 30));
 
@@ -144,7 +145,8 @@ public sealed class SanabiAccountsTest
         cfg.Close();
 
         Assert.That(SavedLogins(), Is.Zero);
-        Assert.That(handler.Requests, Is.Empty);
+        Assert.That(handler.Requests.Select(r => r.Uri.AbsoluteUri),
+            Is.EqualTo(new[] { CustomAuth + "api/auth/logout" }));
     }
 
     [Test]
@@ -163,13 +165,7 @@ public sealed class SanabiAccountsTest
         var authApi = new AuthApi(new HttpClient(handler), cfg);
 
         // Logged in through another server, so that the logout can only have got its URL from the saved ones.
-        var request = new AuthApi.AuthenticateRequest("custom", "pass",
-            new AuthServerInfo(new(["https://other.invalid/"])));
-        var newToken = new LoginToken("new", DateTimeOffset.UtcNow.AddDays(30));
-        var response = new AuthenticateResult(new LoginInfo { UserId = id, Username = "custom", Token = newToken });
-
-        // The view model is only used when the login fails.
-        await LoginViewModel.DoLogin<LoginViewModel>(null!, request, response, logins, authApi);
+        await LogInAgain(id, OtherAuth, logins, authApi);
         cfg.Close();
 
         Assert.That(handler.Requests.Select(r => r.Uri.AbsoluteUri),
@@ -177,7 +173,77 @@ public sealed class SanabiAccountsTest
         Assert.That(bodies.Single(), Does.Contain("\"token\"").IgnoreCase);
         Assert.That(logins.ActiveAccount?.UserId, Is.EqualTo(id));
         Assert.That(logins.ActiveAccount?.Status, Is.EqualTo(AccountLoginStatus.Available));
-        Assert.That(SavedToken(id), Is.EqualTo(newToken.Token));
+        Assert.That(SavedToken(id), Is.EqualTo("new"));
+        Assert.That(SavedAuthServers(id), Is.EqualTo(OtherAuth));
+    }
+
+    [Test]
+    public async Task TokenFromAReLoginIsLaterSentOnlyToTheServerThatIssuedIt()
+    {
+        var id = Guid.Empty;
+        SaveAccounts(setup => id = AddAccount(setup, "custom", CustomAuth, 30));
+
+        var handler = new SanabiRecordingHttpHandler(_ => Json("{}"));
+        var (cfg, logins) = Load(handler);
+        await LogInAgain(id, OtherAuth, logins, new AuthApi(new HttpClient(handler), cfg));
+        cfg.Close();
+
+        // The next launch, where the token has to be checked.
+        (cfg, logins) = Load(handler);
+        await logins.RefreshAllTokens();
+        cfg.Close();
+
+        Assert.That(handler.Requests.Select(r => r.Uri.AbsoluteUri),
+            Is.EqualTo(new[] { CustomAuth + "api/auth/logout", OtherAuth + "api/auth/ping" }));
+    }
+
+    [Test]
+    public async Task ReLoggingInThroughASavedServerKeepsTheList()
+    {
+        const string saved = CustomAuth + "," + OtherAuth + "|https://second.invalid/";
+        var id = Guid.Empty;
+        SaveAccounts(setup => id = AddAccount(setup, "custom", saved, 30));
+
+        var handler = new SanabiRecordingHttpHandler(_ => Json("{}"));
+        var (cfg, logins) = Load(handler);
+        await LogInAgain(id, OtherAuth, logins, new AuthApi(new HttpClient(handler), cfg));
+        cfg.Close();
+
+        Assert.That(SavedAuthServers(id), Is.EqualTo(saved));
+        Assert.That(logins.ActiveAccount?.SupportedAuthServers, Has.Count.EqualTo(2));
+    }
+
+    [TestCase(CustomAuth, CustomAuth)]
+    [TestCase(CustomAuth + "," + OtherAuth + "|https://second.invalid/", CustomAuth)]
+    [TestCase("https://auth.spacestation14.com/,https://auth.fallback.spacestation14.com/",
+        SanabiAuthManager.DefaultEnterableAuthUrl)]
+    [TestCase(SanabiAccountCVars.AuthServersDefaultSerializedNullEscapeValue, SanabiAuthManager.DefaultEnterableAuthUrl)]
+    public void ExpiredLoginSendsThePasswordToTheAccountsAuthServer(string saved, string expected)
+    {
+        SaveAccounts(setup => AddAccount(setup, "account", saved, -1));
+
+        // Never answers: only where the password goes matters.
+        var handler = new SanabiRecordingHttpHandler((_, _) => new TaskCompletionSource<HttpResponseMessage>().Task);
+        var (cfg, logins) = Load(handler);
+        var screen = new ExpiredLoginViewModel(null!, cfg, new AuthApi(new HttpClient(handler), cfg), logins,
+            logins.Logins.Items.Single()) { EditingPassword = "pass" };
+
+        screen.OnLogInButtonPressed();
+        cfg.Close();
+
+        Assert.That(screen.EditingPrimaryAuthServer, Is.EqualTo(expected));
+        Assert.That(handler.Requests.Select(r => r.Uri.AbsoluteUri),
+            Is.EqualTo(new[] { expected + "api/auth/authenticate" }));
+    }
+
+    private static Task LogInAgain(Guid id, string authUrl, LoginManager logins, AuthApi authApi)
+    {
+        var request = new AuthApi.AuthenticateRequest("custom", "pass", new AuthServerInfo(new([authUrl])));
+        var token = new LoginToken("new", DateTimeOffset.UtcNow.AddDays(30));
+        var response = new AuthenticateResult(new LoginInfo { UserId = id, Username = "custom", Token = token });
+
+        // The view model is only used when the login fails.
+        return LoginViewModel.DoLogin<LoginViewModel>(null!, request, response, logins, authApi);
     }
 
     [TestCase("username", """{"username":"user","userId":null,"password":"pass","tfaCode":null}""")]
