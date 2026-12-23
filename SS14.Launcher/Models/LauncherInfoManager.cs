@@ -27,7 +27,7 @@ public sealed class LauncherInfoManager(HttpClient httpClient)
     {
         get
         {
-            if (!LoadTask.IsCompleted)
+            if (LoadTask is not { IsCompleted: true })
                 throw new InvalidOperationException("Data has not been loaded yet");
 
             return _model;
@@ -43,26 +43,33 @@ public sealed class LauncherInfoManager(HttpClient httpClient)
 
     private async Task LoadData()
     {
-        var cancellationToken = new CancellationTokenSource(4500).Token;
-        LauncherInfoModel? info;
+        using var timeout = new CancellationTokenSource(4500);
+        LauncherInfoModel info;
         try
         {
             Log.Debug("Loading launcher info... {Url}", ConfigConstants.UrlLauncherInfo);
-            info = await ConfigConstants.UrlLauncherInfo.GetFromJsonAsync<LauncherInfoModel>(httpClient, cancel: cancellationToken);
-            if (info == null)
-            {
-                Log.Warning("Launcher info response was null.");
-                return;
-            }
-
+            // Footprint: one attempt, as vanilla makes for its startup info. A failed or unusable response uses
+            // the embedded fallback until the next start; never add a retry or a second source.
+            info = Validate(await ConfigConstants.UrlLauncherInfo.GetFromJsonAsync<LauncherInfoModel>(httpClient, cancel: timeout.Token));
         }
         catch (Exception e)
         {
             Log.Error($"Failed to load launcher info! Using fallback. Exception: {e}");
-            info = JsonSerializer.Deserialize<LauncherInfoModel>(SanabiGlobal.FallbackLauncherInfoData, options: JsonSerializerOptions.Web);
+            info = Validate(JsonSerializer.Deserialize<LauncherInfoModel>(SanabiGlobal.FallbackLauncherInfoData, options: JsonSerializerOptions.Web));
         }
 
         _model = info;
+    }
+
+    /// <summary>
+    ///     Rejects a document the version check can't use, and fills in what it can do without.
+    /// </summary>
+    private static LauncherInfoModel Validate(LauncherInfoModel? info)
+    {
+        if (info?.AllowedVersions == null)
+            throw new JsonException("Launcher info is null or has no allowedVersions.");
+
+        return info with { Messages = info.Messages ?? [] };
     }
 
     public string? GetRandomMessage()

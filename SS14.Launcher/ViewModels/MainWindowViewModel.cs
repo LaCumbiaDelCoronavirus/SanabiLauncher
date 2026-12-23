@@ -192,6 +192,23 @@ public sealed class MainWindowViewModel : ViewModelBase, IErrorOverlayOwner
     private async void SCRISK_DoStartingInitialisation()
     {
         _didStartingInit = true;
+        try
+        {
+            await StartLauncherInfo();
+        }
+        catch (Exception e)
+        {
+            // This is async void, an exception here would take down the whole launcher.
+            Log.Error(e, "Startup initialisation failed");
+        }
+        finally
+        {
+            BusyTask = null;
+        }
+    }
+
+    private async Task StartLauncherInfo()
+    {
         BusyTask = _loc.GetString("main-window-busy-endpoint-init");
 
         var launcherInfo = Locator.Current.GetRequiredService<LauncherInfoManager>();
@@ -204,8 +221,6 @@ public sealed class MainWindowViewModel : ViewModelBase, IErrorOverlayOwner
 
         BusyTask = _loc.GetString("main-window-busy-checking-update");
         await SCRISK_CheckLauncherUpdate();
-
-        BusyTask = null;
     }
 
     public void SetLoginMenuShowing(bool value, bool switchViewmodelToLogin = true)
@@ -325,6 +340,19 @@ public sealed class MainWindowViewModel : ViewModelBase, IErrorOverlayOwner
 
     private async void LoadChangelog()
     {
+        try
+        {
+            await LoadChangelogAsync();
+        }
+        catch (Exception e)
+        {
+            // Async void as well, see above.
+            Log.Warning(e, "Failed to show the changelog.");
+        }
+    }
+
+    private async Task LoadChangelogAsync()
+    {
         var model = _infoManager.Model;
         if (model == null)
             return;
@@ -390,12 +418,11 @@ public sealed class MainWindowViewModel : ViewModelBase, IErrorOverlayOwner
             await SanabiDownloadPriority.WaitUntilIdleAsync();
 
             var http = Locator.Current.GetRequiredService<HttpClient>();
-            await using var stream = await http.GetStreamAsync(uri);
 
             // Kept alive (not disposed) for the lifetime of the bound AnimatedImageSourceStream,
             // which re-reads from it while rendering animation frames.
-            var memStream = new MemoryStream();
-            await stream.CopyToAsync(memStream);
+            var memStream = await SanabiChangelogMediaDownload.DownloadAsync(http, uri,
+                SanabiChangelogMediaDownload.MaxBytes, SanabiChangelogMediaDownload.StallTimeout);
 
             if (!IsSupportedImage(memStream.GetBuffer().AsSpan(0, (int) memStream.Length)))
             {

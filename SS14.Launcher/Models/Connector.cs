@@ -162,7 +162,11 @@ public partial class Connector : ReactiveObject
         Status = ConnectionStatus.Updating;
 
         // Must have been set when retrieving build info (inferred to be automatic zipping).
-        Debug.Assert(info.BuildInformation != null, "info.BuildInformation != null");
+        if (info.BuildInformation == null)
+        {
+            Log.Error("Server {Address} sent no build information", parsedAddr);
+            throw new ConnectException(ConnectionStatus.ConnectionFailed);
+        }
 
         var installation = await RunUpdateAsync(info.BuildInformation, cancel);
 
@@ -206,7 +210,8 @@ public partial class Connector : ReactiveObject
         // Ask user for privacy policy acceptance by waiting here.
         Log.Debug("Prompting user for privacy policy acceptance: {Identifer} version {Version}", identifier, version);
         _serverPrivacyPolicyInfo = info.PrivacyPolicy;
-        _acceptPrivacyPolicyTcs = new TaskCompletionSource<PrivacyPolicyAcceptResult>();
+        _acceptPrivacyPolicyTcs = new TaskCompletionSource<PrivacyPolicyAcceptResult>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
 
         Status = ConnectionStatus.AwaitingPrivacyPolicyAcceptance;
         var result = await _acceptPrivacyPolicyTcs.Task.WaitAsync(cancel);
@@ -235,7 +240,8 @@ public partial class Connector : ReactiveObject
             return;
         }
 
-        _acceptPrivacyPolicyTcs.SetResult(result);
+        // A second click before the overlay closes must not throw.
+        _acceptPrivacyPolicyTcs.TrySetResult(result);
     }
 
     private void Cleanup()

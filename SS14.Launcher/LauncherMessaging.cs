@@ -27,6 +27,28 @@ public class LauncherMessaging
 
     private Task? _serverTask;
 
+    private static readonly TimeSpan StopTimeout = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan ErrorPause = TimeSpan.FromMilliseconds(100);
+
+    private readonly string _basePipeName;
+
+    /// <summary>
+    ///     The platform-specific name of the pipe, once <see cref="SendCommandsOrClaim"/> has run.
+    /// </summary>
+    internal string PipeName { get; private set; } = "";
+
+    public LauncherMessaging() : this(ConfigConstants.LauncherCommandsNamedPipeName)
+    {
+    }
+
+    /// <summary>
+    ///     For tests, which must not talk to an installed launcher.
+    /// </summary>
+    internal LauncherMessaging(string basePipeName)
+    {
+        _basePipeName = basePipeName;
+    }
+
     /// <summary>
     /// Either sends a command (a string containing anything except a carriage return or newline) to the primary launcher process,
     ///  or claims the primary launcher process, provides a hook for commands, and then passes the sent command to that hook.
@@ -46,7 +68,7 @@ public class LauncherMessaging
                 throw new ArgumentOutOfRangeException(nameof(command), "No newlines are allowed in a launcher IPC command.");
         }
 
-        var actualPipeName = ConfigConstants.LauncherCommandsNamedPipeName;
+        var actualPipeName = _basePipeName;
 
         // NOTE: On Unix, NamedPipeStream allows passing full rooted file paths.
         if (OperatingSystem.IsLinux() && Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR") is { } runtimeDir && !string.IsNullOrEmpty(runtimeDir))
@@ -60,6 +82,8 @@ public class LauncherMessaging
             // On other platforms, throw the user name along with the pipe name to avoid any conflicts.
             actualPipeName += "_" + Convert.ToHexString(Encoding.UTF8.GetBytes(Environment.UserName));
         }
+
+        PipeName = actualPipeName;
 
         // Must use Console since we are in pre-init context. Better than nothing if this somehow misdetects.
 
@@ -101,64 +125,48 @@ public class LauncherMessaging
         return false;
     }
 
-    public void StartServerTask(LauncherCommands lc)
+    public void StartServerTask(LauncherCommands lc) => StartServerTask(lc.QueueCommand);
+
+    internal void StartServerTask(Func<string, ValueTask> queueCommand)
     {
-        _serverTask = ServerTask(lc);
+        _serverTask = ServerTask(queueCommand);
     }
 
     public void StopAndWait()
     {
         _pipeServerSelfDestruct.Cancel();
-        _serverTask?.Wait();
+        try
+        {
+            if (_serverTask?.Wait(StopTimeout) == false)
+                Log.Warning("Pipe server: Did not stop in time");
+        }
+        catch (AggregateException e)
+        {
+            Log.Warning(e, "Pipe server: Failed");
+        }
     }
 
     /// <summary>
     /// This is the actual async server task, responsible for making everything else someone else's problem.
     /// This occurs post-Avalonia-init.
     /// </summary>
-    private async Task ServerTask(LauncherCommands lc)
+    private async Task ServerTask(Func<string, ValueTask> queueCommand)
     {
         var token = _pipeServerSelfDestruct.Token;
         // Handle initial commands before actually doing server stuff (as there may be no server).
         foreach (string s in _initialCommands)
         {
-            await lc.QueueCommand(s);
+            await queueCommand(s);
         }
 
         // Actual server code
         if (_pipeServer == null) return;
         // With the pipe server created, we can move on
-        // Note we can't just close the StreamReader per-connection.
-        // It would close the underlying pipe server (breaking everything).
-        var sr = new StreamReader(_pipeServer, Encoding.UTF8);
         try
         {
-            while (true)
+            while (!token.IsCancellationRequested)
             {
-                await _pipeServer.WaitForConnectionAsync(token).ConfigureAwait(false);
-                if (token.IsCancellationRequested) break;
-                try
-                {
-                    while (!sr.EndOfStream)
-                    {
-                        // Can't be cancelled
-                        var line = await sr.ReadLineAsync().WaitAsync(token).ConfigureAwait(false);
-                        if (line != null)
-                            await lc.QueueCommand(line);
-                    }
-
-                    _pipeServer.Disconnect();
-                }
-                catch (OperationCanceledException)
-                {
-                    // Rethrow outside loop.
-                    throw;
-                }
-                catch (Exception e)
-                {
-                    // Not much we can do here.
-                    Log.Warning($"Pipe server: Exception during a connection: {e}");
-                }
+                await ServeConnection(_pipeServer, queueCommand, token).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException)
@@ -167,8 +175,45 @@ public class LauncherMessaging
         }
         finally
         {
-            await _pipeServer.DisposeAsync();
+            await _pipeServer.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    ///     Waits for one client and handles what it sends. Only cancellation escapes, so a bad client can't end the server.
+    /// </summary>
+    private static async Task ServeConnection(
+        NamedPipeServerStream pipeServer,
+        Func<string, ValueTask> queueCommand,
+        CancellationToken cancel)
+    {
+        try
+        {
+            await pipeServer.WaitForConnectionAsync(cancel).ConfigureAwait(false);
+            await SanabiPipeCommandReader.ReadLinesAsync(pipeServer, queueCommand, cancel).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            // Not much we can do here.
+            Log.Warning(e, "Pipe server: Exception during a connection");
+            // Don't spin if the pipe itself is what's broken.
+            await Task.Delay(ErrorPause, cancel).ConfigureAwait(false);
+        }
+        finally
+        {
+            Disconnect(pipeServer);
+        }
+    }
+
+    private static void Disconnect(NamedPipeServerStream pipeServer)
+    {
+        try
+        {
+            pipeServer.Disconnect();
+        }
+        catch (InvalidOperationException)
+        {
+            // No client got as far as connecting.
         }
     }
 }
-

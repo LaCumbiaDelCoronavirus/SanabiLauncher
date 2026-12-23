@@ -298,7 +298,9 @@ public partial class ConnectingViewModel : ViewModelBase
 
     public void PrivacyPolicyView()
     {
-        Helpers.SafeOpenServerUri(_connector.PrivacyPolicyInfo!.Link);
+        // Gone once the connection attempt has ended.
+        if (_connector.PrivacyPolicyInfo is { } privacyPolicy)
+            Helpers.SafeOpenServerUri(privacyPolicy.Link);
     }
 
     public void PrivacyPolicyAccept()
