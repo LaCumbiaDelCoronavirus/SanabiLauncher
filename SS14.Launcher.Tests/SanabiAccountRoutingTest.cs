@@ -220,6 +220,36 @@ public sealed class SanabiAccountRoutingTest
         Assert.That(_auth.Requests, Is.Empty);
     }
 
+    /// <summary>
+    ///     Every account at once: token, proxy and fingerprint must belong together in each request, whichever account
+    ///         is active, and the account whose proxy is down must be the only one missing.
+    /// </summary>
+    [Test]
+    public async Task RefreshAllTokensKeepsAccountsApart([Values("first", "second", "direct", "down", null)] string? active)
+    {
+        var ids = new Dictionary<string, Guid>();
+        Start(cfg =>
+        {
+            ids["first"] = AddAccount(cfg, "first", StartProxy("first"));
+            // Little time left, so this one is refreshed rather than checked.
+            ids["second"] = AddAccount(cfg, "second", StartProxy("second"), daysLeft: 1);
+            ids["direct"] = AddAccount(cfg, "direct", profile: null);
+            ids["down"] = AddAccount(cfg, "down", DeadProxy("down"));
+        });
+        if (active != null)
+            _logins.SetActiveAccountById(ids[active]);
+
+        await _logins.RefreshAllTokens();
+
+        AssertRequests(
+            ("first", "ping", Fingerprint(ids["first"])),
+            ("second", "refresh", Fingerprint(ids["second"])),
+            (Direct, "ping", Fingerprint(ids["direct"])));
+        Assert.That(_auth.Requests.Where(request => request.Path == "ping").Select(request => (request.Via, request.Token)),
+            Is.EquivalentTo(new[] { ("first", "first-token"), (Direct, "direct-token") }));
+        Assert.That(Account(ids["down"]).Status, Is.EqualTo(AccountLoginStatus.Unsure), "Blocked isn't expired.");
+    }
+
     // HELPERS
 
     /// <summary>

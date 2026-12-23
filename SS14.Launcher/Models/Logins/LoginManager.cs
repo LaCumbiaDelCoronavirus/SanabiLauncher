@@ -175,6 +175,10 @@ public sealed class LoginManager : ReactiveObject
         }
     }
 
+    /// <summary>
+    ///     Refreshes the tokens of all accounts at once, each through its own proxy profile and with its own
+    ///         fingerprint. An account whose proxy fails its check sends nothing; the others go on.
+    /// </summary>
     public async Task RefreshAllTokens()
     {
         Log.Debug("Refreshing all tokens.");
@@ -330,7 +334,7 @@ public sealed class LoginManager : ReactiveObject
                 Log.Debug("Refreshing token for {login}", data.LoginInfo);
                 // If we need to refresh the token anyways we'll just
                 // implicitly do the "is it still valid" with the refresh request.
-                var newTokenHopefully = await _authApi.RefreshTokenAsync(data.LoginInfo.Token.Token, authInfo);
+                var newTokenHopefully = await _authApi.RefreshTokenAsync(data.LoginInfo.Token.Token, authInfo, data.UserId);
                 if (newTokenHopefully == null)
                 {
                     // Token expired or whatever?
@@ -347,7 +351,7 @@ public sealed class LoginManager : ReactiveObject
             }
             else if (data.Status == AccountLoginStatus.Unsure)
             {
-                var valid = await _authApi.CheckTokenAsync(data.LoginInfo.Token.Token, authInfo);
+                var valid = await _authApi.CheckTokenAsync(data.LoginInfo.Token.Token, authInfo, data.UserId);
                 Log.Debug("Token for {login} still valid? {valid}", data.LoginInfo, valid);
                 data.SetStatus(valid ? AccountLoginStatus.Available : AccountLoginStatus.Expired);
             }

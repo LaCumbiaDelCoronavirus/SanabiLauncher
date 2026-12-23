@@ -86,13 +86,13 @@ public sealed class SanabiAuthApiTest
         AssertAttempted("resend confirmation");
         Assert.That(resend, readsBody ? Has.Length.EqualTo(1) : Is.Null);
 
-        Assert.ThrowsAsync<AuthApiException>(() => api.RefreshTokenAsync("token", server));
+        Assert.ThrowsAsync<AuthApiException>(() => api.RefreshTokenAsync("token", server, Guid.NewGuid()));
         AssertAttempted("refresh");
 
         if (readsBody)
-            Assert.ThrowsAsync<AuthApiException>(() => api.CheckTokenAsync("token", server));
+            Assert.ThrowsAsync<AuthApiException>(() => api.CheckTokenAsync("token", server, Guid.NewGuid()));
         else
-            Assert.That(await api.CheckTokenAsync("token", server), Is.True);
+            Assert.That(await api.CheckTokenAsync("token", server, Guid.NewGuid()), Is.True);
 
         AssertAttempted("check token");
 

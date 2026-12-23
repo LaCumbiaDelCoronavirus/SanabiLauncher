@@ -215,11 +215,12 @@ public sealed class AuthApi
         }
     }
 
+    /// <param name="accountId">The account the token belongs to.</param>
     /// <returns>Null if the server refused to refresh the token (it expired).</returns>
     /// <exception cref="AuthApiException">
     ///     Thrown if an unexpected error occured.
     /// </exception>
-    public async Task<LoginToken?> RefreshTokenAsync(string token, AuthServerInfo authServerInfo)
+    public async Task<LoginToken?> RefreshTokenAsync(string token, AuthServerInfo authServerInfo, Guid accountId)
     {
         BeforeAuthCall();
         try
@@ -228,7 +229,7 @@ public sealed class AuthApi
 
             var authUrl = authServerInfo.GetRefreshUrl();
 
-            using var resp = await _httpClient.PostAsJsonAsync(authUrl, request);
+            using var resp = await PostAsync(authUrl, request, accountId);
 
             if (resp.IsSuccessStatusCode)
             {
@@ -293,11 +294,12 @@ public sealed class AuthApi
     /// <summary>
     ///     Check if a token is still valid.
     /// </summary>
+    /// <param name="accountId">The account the token belongs to.</param>
     /// <returns>True if the token is still valid.</returns>
     /// <exception cref="AuthApiException">
     ///     Thrown if an unexpected error occured.
     /// </exception>
-    public async Task<bool> CheckTokenAsync(string token, AuthServerInfo authServerInfo)
+    public async Task<bool> CheckTokenAsync(string token, AuthServerInfo authServerInfo, Guid accountId)
     {
         BeforeAuthCall();
         try
@@ -308,7 +310,7 @@ public sealed class AuthApi
             {
                 var requestMessage = new HttpRequestMessage(HttpMethod.Get, url);
                 requestMessage.Headers.Authorization = new AuthenticationHeaderValue("SS14Auth", token);
-                return requestMessage;
+                return requestMessage.ForAccount(accountId);
             });
 
             if (resp.IsSuccessStatusCode)
