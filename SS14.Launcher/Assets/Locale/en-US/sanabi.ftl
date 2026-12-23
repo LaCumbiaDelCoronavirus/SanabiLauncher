@@ -263,3 +263,11 @@ server-entry-undetermined = Undetermined (check status on serverlist)
 server-entry-not-available = N/A
 server-entry-hub-unknown = N/A (This is a bug!)
 tab-servers-list-status-updating = Updating servers…
+
+## Home tab: favorites and opening files
+tab-home-duplicate-favorite-title = Already a favorite
+tab-home-duplicate-favorite-message = A server with this address is already in your favorites.
+tab-home-open-file-error-title = Could not open the file
+tab-home-open-file-error-not-logged-in = Log in to run a replay or content bundle.
+tab-home-open-file-error-connecting = Finish or cancel the current connection before opening a file.
+tab-home-open-file-error-not-zip = This is not a replay or content bundle. Choose a .zip file.

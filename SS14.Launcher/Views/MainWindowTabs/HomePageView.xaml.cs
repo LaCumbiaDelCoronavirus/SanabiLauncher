@@ -69,9 +69,9 @@ public partial class HomePageView : UserControl
             return;
 
         using var file = result[0];
-        if (!mainVm.IsContentBundleDropValid(file))
+        if (mainVm.GetContentBundleRejectionKey(file) is { } rejectionKey)
         {
-            // TODO: Report this nicely.
+            mainVm.ShowMessage("tab-home-open-file-error-title", rejectionKey);
             return;
         }
 

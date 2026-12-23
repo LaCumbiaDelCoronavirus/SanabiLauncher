@@ -358,3 +358,11 @@ server-entry-undetermined = Не определено (проверьте ста
 server-entry-not-available = Н/Д
 server-entry-hub-unknown = Н/Д (это баг!)
 tab-servers-list-status-updating = Обновление серверов…
+
+## Home tab: favorites and opening files
+tab-home-duplicate-favorite-title = Уже в избранном
+tab-home-duplicate-favorite-message = Сервер с этим адресом уже есть в избранном.
+tab-home-open-file-error-title = Не удалось открыть файл
+tab-home-open-file-error-not-logged-in = Войдите в аккаунт, чтобы запустить повтор или пакет контента.
+tab-home-open-file-error-connecting = Дождитесь окончания текущего подключения или отмените его, прежде чем открывать файл.
+tab-home-open-file-error-not-zip = Это не повтор и не пакет контента. Выберите файл .zip.

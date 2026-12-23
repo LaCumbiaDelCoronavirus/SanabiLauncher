@@ -516,17 +516,31 @@ public sealed class MainWindowViewModel : ViewModelBase, IErrorOverlayOwner
         OverlayViewModel = null;
     }
 
+    /// <summary>
+    ///     Shows a localized message over the window until the user presses OK.
+    /// </summary>
+    public void ShowMessage(string titleKey, string messageKey)
+    {
+        OverlayViewModel = new AuthErrorsOverlayViewModel(this, _loc.GetString(titleKey), [_loc.GetString(messageKey)]);
+    }
+
     public bool IsContentBundleDropValid(IStorageFile file)
+    {
+        return GetContentBundleRejectionKey(file) == null;
+    }
+
+    /// <returns>The message saying why the file can't be run now, or null if it can.</returns>
+    public string? GetContentBundleRejectionKey(IStorageFile file)
     {
         // Can only load content bundles if logged in, in some capacity.
         if (!LoggedIn)
-            return false;
+            return "tab-home-open-file-error-not-logged-in";
 
         // Disallow if currently connecting to a server.
         if (ConnectingVM != null)
-            return false;
+            return "tab-home-open-file-error-connecting";
 
-        return Path.GetExtension(file.Name) == ".zip";
+        return Path.GetExtension(file.Name) == ".zip" ? null : "tab-home-open-file-error-not-zip";
     }
 
     public void Dropped(IStorageFile file)

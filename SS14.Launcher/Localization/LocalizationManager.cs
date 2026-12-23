@@ -67,16 +67,30 @@ public sealed class LocalizationManager
         Log.Debug("CurrentUICulture: {Culture}", currentUiCulture);
         SystemCulture = MatchCultureAgainstAvailable(currentUiCulture) ?? new CultureInfo(FallbackCulture);
         Log.Debug("Matched available system culture: {Culture}", SystemCulture);
-        var setLanguage = _dataManager.GetCVar(CVars.Language);
-        if (string.IsNullOrEmpty(setLanguage))
+        LoadCulture(GetStartupCulture(_dataManager.GetCVar(CVars.Language), SystemCulture));
+    }
+
+    /// <summary>
+    ///     The saved language, or <paramref name="systemCulture"/> if there is none or it is not a valid culture.
+    ///         The saved value is left as it is.
+    /// </summary>
+    internal static CultureInfo GetStartupCulture(string? savedLanguage, CultureInfo systemCulture)
+    {
+        if (string.IsNullOrEmpty(savedLanguage))
         {
             Log.Verbose("No language saved in options, using system culture");
-            LoadCulture(SystemCulture);
+            return systemCulture;
         }
-        else
+
+        try
         {
-            Log.Verbose("Using culture from options: {Culture}", setLanguage);
-            LoadCulture(new CultureInfo(setLanguage));
+            Log.Verbose("Using culture from options: {Culture}", savedLanguage);
+            return new CultureInfo(savedLanguage);
+        }
+        catch (CultureNotFoundException e)
+        {
+            Log.Warning(e, "Saved language {Culture} is not a valid culture, using system culture", savedLanguage);
+            return systemCulture;
         }
     }
 

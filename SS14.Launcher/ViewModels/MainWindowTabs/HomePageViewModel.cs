@@ -96,16 +96,28 @@ public class HomePageViewModel : MainWindowTabViewModel
 
         var (name, address) = await new AddFavoriteDialog().ShowDialog<(string name, string address)>(window);
 
+        // The dialog was closed without submitting.
+        if (address == null)
+            return;
+
+        if (!TryAddFavorite(_cfg, name, address))
+            MainWindowViewModel.ShowMessage("tab-home-duplicate-favorite-title", "tab-home-duplicate-favorite-message");
+    }
+
+    /// <returns>False if the address is already a favorite.</returns>
+    internal static bool TryAddFavorite(DataManager cfg, string name, string address)
+    {
         try
         {
-            _cfg.AddFavoriteServer(new FavoriteServer(name, address));
-            _cfg.CommitConfig();
+            cfg.AddFavoriteServer(new FavoriteServer(name, address));
         }
         catch (ArgumentException)
         {
-            // Happens if address already a favorite, so ignore.
-            // TODO: Give a popup to the user?
+            return false;
         }
+
+        cfg.CommitConfig();
+        return true;
     }
 
     private bool TryGetWindow([NotNullWhen(true)] out Window? window)
