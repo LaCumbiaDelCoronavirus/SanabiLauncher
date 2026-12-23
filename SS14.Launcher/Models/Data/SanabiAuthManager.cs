@@ -62,6 +62,10 @@ public static class SanabiAuthManager
             foreach (var urlString in setString.Split(AuthDataUrlSeparator, StringSplitOptions.RemoveEmptyEntries))
                 urlTransientSet.Add(urlString);
 
+            // Damaged data; an empty set would throw.
+            if (urlTransientSet.Count == 0)
+                continue;
+
             var urlSet = new UrlFallbackSet([.. urlTransientSet]);
             list.Add(new(urlSet));
         }

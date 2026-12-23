@@ -389,6 +389,16 @@ public sealed class SanabiAccountRoutingTest
         Assert.That((_auth.Requests[0].Via, _auth.Requests[0].Fingerprint), Is.EqualTo(("other", Fingerprint(other))));
     }
 
+    [Test]
+    public void UnusableSavedAuthServersAreSkipped()
+    {
+        Start(cfg => AddAccount(cfg, "stored", StartProxy("stored"), authServer: $",|{_auth.Url}"));
+
+        var account = _logins.FindStoredAccount("stored", new AuthServerInfo(new([_auth.Url])));
+
+        Assert.That(account?.SupportedAuthServers!.Select(server => server.UrlSet.Urls.Single()), Is.EqualTo(new[] { _auth.Url }));
+    }
+
     // HELPERS
 
     private LoginViewModel LogInByName(string name)
