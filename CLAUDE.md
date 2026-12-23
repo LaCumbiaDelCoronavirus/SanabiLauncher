@@ -110,6 +110,20 @@ Never add a code path that falls back to a direct connection when a proxy is dow
 - **Game HTTP** — `SanabiConfig.GameProxy` → `SanabiGameProxy.Apply` sets `HttpClient.DefaultProxy` in the game
   process before the engine starts (the engine's `HttpClientHolder` leaves `Proxy` unset, so it inherits this).
 
+### Footprint
+
+For privacy, the launcher's footprint generally mimics the vanilla launcher's: no new requests, hosts, headers,
+retries, probes, files, tables, pipe names, environment variables or launch arguments. Fewer requests is fine. When
+unsure, compare with `upstream/master` and keep its behaviour. Deliberate fork features, like the retrying downloads
+below, are exceptions; don't extend them to other traffic.
+
+Anything given up for this gets a comment at the spot starting `Footprint:`, saying what was given up, what vanilla
+does and what must not change. Find them with `grep -rn "Footprint:" --include="*.cs" .`. Those spanning several files:
+- **No automatic retries** for server status, server info, hub, auth and launcher info requests. A failure stands
+  until the user acts (or, for launcher info, until the next start).
+- **Expanded server entries reuse fetched details until refresh.** Scrolling or filtering one back into view doesn't
+  fetch them again.
+
 ### Downloads
 
 Everything big goes through `SS14.Launcher/Models/SanabiDownload/`, launcher process only. Never `await` a response body
@@ -358,6 +372,13 @@ A CVar that only affects the launcher UI (e.g. `StartOnLoginMenu`, `FancyBackgro
 config DB only persists primitive-typed CVars (string/bool/int/long), so a list-valued setting is stored as a
 JSON `string` CVar and parsed on both ends — see `EnabledExternalMods` / `EnabledExternalModsCVar`.
 
+**Saving.** Setting a value updates memory and queues the database write; `CommitConfig` hands the queue to
+[`SanabiConfigWriter`](SS14.Launcher/Models/Data/SanabiConfigWriter.cs), the one background writer, which writes each
+batch in a transaction, strictly in order. A failed batch stays at the front and is retried on the next commit; one that
+keeps failing is written command by command, dropping only commands that can never succeed. `DataManager.Close` commits
+and blocks until everything is written, or it gives up and logs what was lost. Queue new writes with
+`DataManager.AddDbCommand`, never on a connection of your own.
+
 ### Per-account CVars
 
 Some settings need a *separate value per logged-in account* rather than one global value — these live in
@@ -377,9 +398,10 @@ Current members:
   profiles themselves are global (`SanabiCVars.ProxyProfiles`); see "Proxy profiles" in §2.
 
 **Lifecycle.** Unlike global CVars (registered once in `InitializeCVars`), per-account entries are materialized
-lazily: when an account becomes active, `DataManager.BeforeActiveAccountUpdate` calls
-`AssignAccountCVars([userId], typeof(SanabiAccountCVars), overwrite: false)` to create that account's entries if
-they don't already exist (`overwrite: false` keeps any previously-saved values), then reloads them from SQLite.
+lazily by `AssignAccountCVars([userId], typeof(SanabiAccountCVars), overwrite: false)`: from
+`DataManager.BeforeActiveAccountUpdate` when an account becomes active, and from `LoginManager` where it needs the
+values of an account that may not have been active. Every such call creates the missing entries and loads the saved
+values from disk, leaving alone any whose write is still pending.
 
 **Access** ([`DataManager.cs`](SS14.Launcher/Models/Data/DataManager.cs)):
 - `GetActiveAccountCVarOrDefault(def)` — the active account's value, or the CVar default if there's no active
