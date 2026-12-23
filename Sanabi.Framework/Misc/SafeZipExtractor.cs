@@ -37,6 +37,10 @@ public sealed class SafeZipExtractor
             {
                 _cancellationToken.ThrowIfCancellationRequested();
 
+                // Reject path-traversal ("zip-slip") entries before writing anything to disk. Applies to directory
+                // entries too, so a "../" directory can't be created outside the target either.
+                ResolveSafeDestination(extractPath, entry.FullName);
+
                 if (entry.FullName.EndsWith("/")) continue;
 
                 fileCount++;
@@ -61,6 +65,28 @@ public sealed class SafeZipExtractor
         await ExtractWithMonitoringAsync(zipPath, extractPath);
     }
 
+    /// <summary>
+    ///     Resolves a zip entry's name against the extraction root and verifies the result stays inside it, so a
+    ///         crafted entry name (e.g. <c>../../evil</c> or an absolute path) can't write outside <paramref name="extractPath"/>.
+    /// </summary>
+    private static string ResolveSafeDestination(string extractPath, string entryFullName)
+    {
+        var root = Path.GetFullPath(extractPath);
+        var rootWithSeparator = root.EndsWith(Path.DirectorySeparatorChar)
+            ? root
+            : root + Path.DirectorySeparatorChar;
+
+        // Path.Combine already discards root when entryFullName is an absolute/rooted path, which GetFullPath then
+        // normalizes; both the "../" escape and the absolute-path escape are caught by the containment check below.
+        var destination = Path.GetFullPath(Path.Combine(root, entryFullName));
+
+        if (destination != root && !destination.StartsWith(rootWithSeparator, StringComparison.Ordinal))
+            throw new InvalidOperationException(
+                $"ZIP entry '{entryFullName}' would extract outside the target directory");
+
+        return destination;
+    }
+
     private async Task ExtractWithMonitoringAsync(string zipPath, string extractPath)
     {
         using (var archive = ZipFile.OpenRead(zipPath))
@@ -74,11 +100,11 @@ public sealed class SafeZipExtractor
 
                 if (entry.FullName.EndsWith("/"))
                 {
-                    Directory.CreateDirectory(Path.Combine(extractPath, entry.FullName));
+                    Directory.CreateDirectory(ResolveSafeDestination(extractPath, entry.FullName));
                     continue;
                 }
 
-                string destinationPath = Path.Combine(extractPath, entry.FullName);
+                string destinationPath = ResolveSafeDestination(extractPath, entry.FullName);
                 Directory.CreateDirectory(Path.GetDirectoryName(destinationPath)!);
 
                 // Extract with progress monitoring
