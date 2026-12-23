@@ -96,7 +96,7 @@ public sealed class SanabiAuthApiTest
 
         AssertAttempted("check token");
 
-        Assert.DoesNotThrowAsync(() => api.LogoutTokenAsync("token", server));
+        Assert.DoesNotThrowAsync(() => api.LogoutTokenAsync("token", server, Guid.NewGuid()));
         AssertAttempted("logout");
     }
 

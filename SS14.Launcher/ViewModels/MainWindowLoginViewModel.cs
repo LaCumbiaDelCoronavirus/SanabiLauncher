@@ -57,7 +57,9 @@ public class MainWindowLoginViewModel : ViewModelBase
 
     public void SwitchToForgotPassword()
     {
-        Screen = new ForgotPasswordViewModel(this, _authApi);
+        // Still about the expired account if opened from its screen.
+        var accountId = (Screen as ExpiredLoginViewModel)?.Account.UserId;
+        Screen = new ForgotPasswordViewModel(this, _authApi, accountId: accountId);
     }
 
     public void SwitchToAuthTfa(AuthApi.AuthenticateRequest request)

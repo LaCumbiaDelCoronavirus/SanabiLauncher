@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -265,7 +266,7 @@ public sealed class SanabiProxyTest
     {
         var inner = new CountingHandler();
         var gate = new StubGate { Blocked = true };
-        using var http = new HttpClient(SanabiProxyHttp.CreateHandler(gate, inner));
+        using var http = new HttpClient(SanabiProxyHttp.CreateHandler(gate, _ => inner));
 
         Assert.ThrowsAsync<SanabiProxyBlockedException>(() => http.GetAsync("http://example.invalid/"));
         Assert.That(inner.Calls, Is.Zero, "A blocked request reached the network handler.");
@@ -279,32 +280,35 @@ public sealed class SanabiProxyTest
     public async Task GuardPassesRequestsWhenAllowed()
     {
         var inner = new CountingHandler();
-        using var http = new HttpClient(SanabiProxyHttp.CreateHandler(new StubGate(), inner));
+        using var http = new HttpClient(SanabiProxyHttp.CreateHandler(new StubGate(), _ => inner));
 
         await http.GetAsync("http://example.invalid/");
 
         Assert.That(inner.Calls, Is.EqualTo(1));
     }
 
+    /// <summary>
+    ///     Switching profiles takes effect on the next request, and no connection is used for two proxy logins,
+    ///         even at the same address.
+    /// </summary>
     [Test]
-    public void WebProxyFollowsTheActiveProfile()
+    public async Task EachProxyLoginGetsConnectionsOfItsOwn()
     {
+        var created = new ConcurrentQueue<string?>();
         var gate = new StubGate();
-        var webProxy = new SanabiLauncherWebProxy(gate);
-        var destination = new Uri("https://hub.spacestation14.com/");
+        using var http = new HttpClient(SanabiProxyHttp.CreateHandler(gate, proxy =>
+        {
+            created.Enqueue(proxy?.Username);
+            return new CountingHandler();
+        }));
 
-        gate.LauncherProxy = Endpoint(SanabiProxyProtocol.Socks5, 1080, "user", "hunter2");
-        Assert.That(webProxy.GetProxy(destination), Is.EqualTo(new Uri("socks5://127.0.0.1:1080")));
-        Assert.That(webProxy.IsBypassed(destination), Is.False);
+        foreach (var username in new[] { "a", "b", "a", null })
+        {
+            gate.LauncherProxy = username == null ? null : Endpoint(SanabiProxyProtocol.Socks5, 1080, username, "pass");
+            await http.GetAsync("http://example.invalid/");
+        }
 
-        var credential = webProxy.Credentials!.GetCredential(new Uri("socks5://127.0.0.1:1080"), "socks5");
-        Assert.That(credential?.UserName, Is.EqualTo("user"));
-        Assert.That(webProxy.Credentials.GetCredential(new Uri("socks5://10.0.0.1:1080"), "socks5"), Is.Null,
-            "Credentials must only be handed to the proxy they belong to.");
-
-        // Switching profiles takes effect on the very next request, with no new handler.
-        gate.LauncherProxy = Endpoint(SanabiProxyProtocol.Http, 3128);
-        Assert.That(webProxy.GetProxy(destination), Is.EqualTo(new Uri("http://127.0.0.1:3128")));
+        Assert.That(created, Is.EqualTo(new[] { "a", "b", null }));
     }
 
     // PROFILES
@@ -431,10 +435,11 @@ public sealed class SanabiProxyTest
     {
         public SanabiProxyEndpoint? LauncherProxy { get; set; }
         public bool Blocked { get; init; }
-        public bool IsProxyActive => LauncherProxy != null || Blocked;
 
-        public ValueTask EnsureTrafficAllowedAsync(CancellationToken cancel)
-            => Blocked ? ValueTask.FromException(new SanabiProxyBlockedException("Test", "down")) : ValueTask.CompletedTask;
+        public ValueTask<SanabiLauncherRoute> GetRouteAsync(Guid? accountId, CancellationToken cancel)
+            => Blocked
+                ? ValueTask.FromException<SanabiLauncherRoute>(new SanabiProxyBlockedException("Test", "down"))
+                : ValueTask.FromResult(new SanabiLauncherRoute(LauncherProxy));
 
         public void ReportPossibleFailure()
         {

@@ -36,7 +36,7 @@ public enum SanabiProxyState
 ///         standing in while no account is active. While the selected profile has any proxy in it, it is probed
 ///         continuously, and nothing may connect unless the last probe passed (see <see cref="EnsureTrafficAllowedAsync"/>).
 /// </summary>
-public sealed class SanabiProxyManager : ISanabiProxyGate
+public sealed partial class SanabiProxyManager : ISanabiProxyGate
 {
     private static readonly TimeSpan FirstVerdictWaitLimit = SanabiGlobal.ProxyProbeTimeout * 2 + TimeSpan.FromSeconds(5);
 
@@ -104,34 +104,46 @@ public sealed class SanabiProxyManager : ISanabiProxyGate
     /// </summary>
     public string? SelectionScopeUsername => _loginManager?.ActiveAccount?.Username;
 
-    public SanabiProxyEndpoint? LauncherProxy => _session?.Profile.Launcher;
-
     public bool IsProxyActive => _session != null;
 
+    /// <summary>
+    ///     Returns once traffic of the profile in use may flow. Waits out an in-progress first health check.
+    /// </summary>
+    /// <exception cref="SanabiProxyBlockedException">The profile in use isn't working, so nothing may connect.</exception>
     public async ValueTask EnsureTrafficAllowedAsync(CancellationToken cancel)
+        => await WaitForWorkingSessionAsync(cancel).ConfigureAwait(false);
+
+    /// <returns>The session found working, or null if no profile is in use.</returns>
+    /// <inheritdoc cref="EnsureTrafficAllowedAsync"/>
+    private async ValueTask<Session?> WaitForWorkingSessionAsync(CancellationToken cancel)
     {
         while (_session is { } session)
         {
-            if (session.State == SanabiProxyState.Checking)
-            {
-                try
-                {
-                    await session.FirstVerdict.Task.WaitAsync(FirstVerdictWaitLimit, cancel).ConfigureAwait(false);
-                }
-                catch (TimeoutException)
-                {
-                    // Fall through: still checking counts as not working.
-                }
-            }
+            await WaitForFirstVerdictAsync(session, cancel).ConfigureAwait(false);
 
             // The profile was switched while we waited; judge by the new one instead.
             if (!ReferenceEquals(session, _session))
                 continue;
 
-            if (session.State == SanabiProxyState.Working)
-                return;
+            session.ThrowIfNotWorking();
+            return session;
+        }
 
-            throw new SanabiProxyBlockedException(session.Profile.Name, session.Error);
+        return null;
+    }
+
+    private static async Task WaitForFirstVerdictAsync(Session session, CancellationToken cancel)
+    {
+        if (session.State != SanabiProxyState.Checking)
+            return;
+
+        try
+        {
+            await session.FirstVerdict.Task.WaitAsync(FirstVerdictWaitLimit, cancel).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            // Still checking counts as not working.
         }
     }
 
@@ -270,17 +282,11 @@ public sealed class SanabiProxyManager : ISanabiProxyGate
             string? error;
             try
             {
-                error = session.Profile.IsValid(out var validationError)
-                    ? await SanabiProxyProbe.ProbeAsync(session.Profile, cancel).ConfigureAwait(false)
-                    : $"the profile's settings are invalid ({validationError})";
+                error = await CheckProfileAsync(session.Profile, cancel).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
                 return;
-            }
-            catch (Exception e)
-            {
-                error = e.Message;
             }
 
             if (cancel.IsCancellationRequested)
@@ -312,6 +318,21 @@ public sealed class SanabiProxyManager : ISanabiProxyGate
             {
                 return;
             }
+        }
+    }
+
+    /// <returns>Null if the profile works, otherwise why not.</returns>
+    private static async Task<string?> CheckProfileAsync(SanabiProxyProfile profile, CancellationToken cancel)
+    {
+        try
+        {
+            return profile.IsValid(out var validationError)
+                ? await SanabiProxyProbe.ProbeAsync(profile, cancel).ConfigureAwait(false)
+                : $"the profile's settings are invalid ({validationError})";
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            return e.Message;
         }
     }
 
@@ -347,6 +368,12 @@ public sealed class SanabiProxyManager : ISanabiProxyGate
         public volatile string? Error;
         public volatile bool IsChecking;
         public DateTime? LastChecked;
+
+        public void ThrowIfNotWorking()
+        {
+            if (State != SanabiProxyState.Working)
+                throw new SanabiProxyBlockedException(Profile.Name, Error);
+        }
 
         public void WakeUp()
         {

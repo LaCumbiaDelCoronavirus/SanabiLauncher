@@ -1,0 +1,418 @@
+#nullable enable
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.Data.Sqlite;
+using NUnit.Framework;
+using Sanabi.Framework.Data;
+using Sanabi.Framework.Proxy;
+using SS14.Launcher.Api;
+using SS14.Launcher.Models;
+using SS14.Launcher.Models.Data;
+using SS14.Launcher.Models.Logins;
+using SS14.Launcher.Models.SanabiProxy;
+using SS14.Launcher.ViewModels.Login;
+
+namespace SS14.Launcher.Tests;
+
+/// <summary>
+///     Requests of an account go through its own proxy profile and carry its own fingerprint, whichever account is
+///         active. Uses the launcher's real HTTP stack, with a loopback proxy per account.
+/// </summary>
+[TestFixture]
+[NonParallelizable] // Uses settings.db, the localization manager and LazySanabiConfig.
+public sealed class SanabiAccountRoutingTest
+{
+    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
+
+    private const string Direct = "direct";
+
+    private FakeAuthServer _auth = null!;
+    private List<IAsyncDisposable> _proxies = null!;
+    private DataManager _cfg = null!;
+    private SanabiProxyManager _proxyManager = null!;
+    private LoginManager _logins = null!;
+    private HttpClient _http = null!;
+    private AuthApi _authApi = null!;
+
+    [OneTimeSetUp]
+    public void RegisterLocalization() => SanabiAuthApiTest.RegisterLocalization();
+
+    [OneTimeTearDown]
+    public void UnregisterLocalization() => SanabiAuthApiTest.UnregisterLocalization();
+
+    [SetUp]
+    public void SetUp()
+    {
+        LauncherPaths.CreateDirs();
+        SqliteConnection.ClearAllPools();
+        File.Delete(Path.Combine(LauncherPaths.DirUserData, "settings.db"));
+
+        _auth = new FakeAuthServer();
+        _proxies = [];
+    }
+
+    [TearDown]
+    public async Task TearDown()
+    {
+        // Also stops the health checks.
+        foreach (var profile in _proxyManager.Profiles.ToArray())
+            _proxyManager.RemoveProfile(profile.Id);
+
+        _http.Dispose();
+        _cfg.Close();
+        _auth.Dispose();
+        foreach (var proxy in _proxies)
+            await proxy.DisposeAsync();
+    }
+
+    [Test]
+    public async Task LoggingInAgainUsesTheAccountsOwnProxyAndFingerprint([Values] bool twoFactor)
+    {
+        Guid other = Guid.Empty, expired = Guid.Empty;
+        Start(cfg =>
+        {
+            other = AddAccount(cfg, "other", StartProxy("other"));
+            expired = AddAccount(cfg, "expired", StartProxy("expired"));
+        });
+        ShowLoginOf(expired, previouslyActive: other);
+
+        BaseLoginViewModel screen;
+        if (twoFactor)
+        {
+            var request = new AuthApi.AuthenticateRequest(expired, "pass", new AuthServerInfo(new([_auth.Url])));
+            _logins.EnsureAuthServersLoaded(Account(expired));
+            var twoFactorScreen = new AuthTfaViewModel(null!, request, _logins, _authApi, _cfg) { Code = "123456" };
+            twoFactorScreen.ConfirmTfa();
+            screen = twoFactorScreen;
+        }
+        else
+        {
+            var expiredScreen = ExpiredScreen(expired);
+            expiredScreen.OnLogInButtonPressed();
+            screen = expiredScreen;
+        }
+
+        // The login, and the logout of the old token.
+        await WaitForAsync(() => !screen.Busy);
+        Assert.That(_logins.ActiveAccount?.UserId, Is.EqualTo(expired));
+        AssertRequests(
+            ("expired", "authenticate", Fingerprint(expired)),
+            ("expired", "logout", Fingerprint(expired)));
+        Assert.That(Fingerprint(expired), Is.Not.EqualTo(Fingerprint(other)));
+    }
+
+    [Test]
+    public async Task LoggingInAgainWithoutAProfileConnectsDirectly()
+    {
+        Guid other = Guid.Empty, expired = Guid.Empty;
+        Start(cfg =>
+        {
+            other = AddAccount(cfg, "other", StartProxy("other"));
+            expired = AddAccount(cfg, "expired", profile: null);
+        });
+        ShowLoginOf(expired, previouslyActive: other);
+
+        var screen = ExpiredScreen(expired);
+        screen.OnLogInButtonPressed();
+
+        await WaitForAsync(() => !screen.Busy);
+        AssertRequests(
+            (Direct, "authenticate", Fingerprint(expired)),
+            (Direct, "logout", Fingerprint(expired)));
+    }
+
+    /// <summary>
+    ///     The previous account's proxy works, so only the check of the account's own can stop the password.
+    /// </summary>
+    [Test]
+    public async Task LoggingInAgainSendsNothingWhileTheAccountsProxyIsDown()
+    {
+        Guid other = Guid.Empty, expired = Guid.Empty;
+        Start(cfg =>
+        {
+            other = AddAccount(cfg, "other", StartProxy("other"));
+            expired = AddAccount(cfg, "expired", DeadProxy("dead"));
+        });
+        ShowLoginOf(expired, previouslyActive: other);
+
+        var screen = ExpiredScreen(expired);
+        screen.OnLogInButtonPressed();
+
+        await WaitForAsync(() => !screen.Busy);
+        Assert.That(screen.OverlayControl, Is.Not.Null, "The failure must be shown.");
+        Assert.That(_auth.Requests, Is.Empty);
+    }
+
+    /// <summary>
+    ///     Nothing about the abandoned login may stick to what is sent afterwards.
+    /// </summary>
+    [Test]
+    public async Task OtherRequestsKeepTheProfileInUse()
+    {
+        Guid other = Guid.Empty, expired = Guid.Empty;
+        Start(cfg =>
+        {
+            other = AddAccount(cfg, "other", StartProxy("other"));
+            expired = AddAccount(cfg, "expired", StartProxy("expired"));
+        });
+        ShowLoginOf(expired, previouslyActive: other);
+
+        _ = ExpiredScreen(expired);
+        await _authApi.ForgotPasswordAsync("a@b.invalid", new AuthServerInfo(new([_auth.Url])), accountId: expired);
+        using (await _http.GetAsync(_auth.Url + "background"))
+        {
+        }
+
+        Assert.That(_auth.Requests.Select(request => (request.Via, request.Path)), Is.EqualTo(new[]
+        {
+            ("expired", "resetPassword"),
+            ("other", "background"),
+        }));
+    }
+
+    /// <summary>
+    ///     A request waiting for the check of one account's proxy goes out as whoever is active by then.
+    /// </summary>
+    [Test]
+    public async Task SwitchingAccountsWhileARequestWaitsSwitchesItsWholeIdentity()
+    {
+        // Accepts connections but never answers, so the check doesn't finish.
+        using var silent = new TcpListener(IPAddress.Loopback, 0);
+        silent.Start();
+
+        Guid first = Guid.Empty, second = Guid.Empty;
+        Start(cfg =>
+        {
+            first = AddAccount(cfg, "first", Profile("silent", ((IPEndPoint)silent.LocalEndpoint).Port));
+            second = AddAccount(cfg, "second", StartProxy("second"));
+        });
+        _logins.SetActiveAccountById(first);
+
+        var request = _http.GetAsync(_auth.Url + "background");
+        _logins.SetActiveAccountById(second);
+        (await request.WaitAsync(Timeout)).Dispose();
+
+        AssertRequests(("second", "background", Fingerprint(second)));
+    }
+
+    /// <summary>
+    ///     Unloaded settings read as their defaults, which would be a direct connection.
+    /// </summary>
+    [Test]
+    public void AnAccountWithoutLoadedSettingsSendsNothing()
+    {
+        var id = Guid.Empty;
+        Start(cfg => id = AddAccount(cfg, "account", StartProxy("account")));
+
+        var request = new HttpRequestMessage(HttpMethod.Get, _auth.Url).ForAccount(id);
+
+        Assert.ThrowsAsync<HttpRequestException>(() => _http.SendAsync(request));
+        Assert.That(_auth.Requests, Is.Empty);
+    }
+
+    // HELPERS
+
+    /// <summary>
+    ///     Saves the accounts and starts a launcher that has activated none of them, wired up like in Program.
+    /// </summary>
+    private void Start(Action<DataManager> addAccounts)
+    {
+        var setup = new DataManager();
+        setup.Load();
+        setup.SetCVar(SanabiCVars.PassSpoofedFingerprint, true);
+        addAccounts(setup);
+        setup.Close();
+
+        _cfg = new DataManager();
+        _cfg.Load();
+        _proxyManager = new SanabiProxyManager(_cfg);
+        _http = SanabiProxyHttp.CreateHttpClient(_proxyManager);
+        _cfg.OnSpoofedFingerprintRegenerated += () =>
+        {
+            _http.DefaultRequestHeaders.Remove(ConfigConstants.LauncherFingerprintKey);
+            _http.DefaultRequestHeaders.Add(ConfigConstants.LauncherFingerprintKey, _cfg.DynamicFingerprint.ToString());
+        };
+        _authApi = new AuthApi(_http, _cfg);
+        _logins = new LoginManager(_cfg, _authApi);
+        SanabiAuthManager.Initialize(_cfg);
+        _logins.AfterActiveAccountUpdate += SanabiAuthManager.OnAccountUpdated;
+        _proxyManager.Initialize(_logins);
+        _logins.Initialise();
+    }
+
+    private Guid AddAccount(DataManager cfg, string name, SanabiProxyProfile? profile, int daysLeft = 30)
+    {
+        var id = Guid.NewGuid();
+        cfg.AddLogin(new LoginInfo
+        {
+            UserId = id,
+            Username = name,
+            Token = new LoginToken(name + "-token", DateTimeOffset.UtcNow.AddDays(daysLeft)),
+        });
+        cfg.AssignAccountCVars([id], typeof(SanabiAccountCVars), overwrite: false);
+        cfg.SetAccountCVar(SanabiAccountCVars.AuthServers, id, _auth.Url);
+
+        if (profile != null)
+        {
+            var profiles = SanabiProxyProfilesCVar.Parse(cfg.GetCVar(SanabiCVars.ProxyProfiles));
+            cfg.SetCVar(SanabiCVars.ProxyProfiles, SanabiProxyProfilesCVar.Serialize([.. profiles, profile]));
+            cfg.SetAccountCVar(SanabiAccountCVars.ProxyProfile, id, profile.Id);
+        }
+
+        return id;
+    }
+
+    private SanabiProxyProfile StartProxy(string name)
+    {
+        var proxy = new FakeSocks5Server { OnTunnel = stream => _auth.ServeAsync(stream, via: name) };
+        _proxies.Add(proxy);
+        return Profile(name, proxy.Port);
+    }
+
+    private static SanabiProxyProfile DeadProxy(string name)
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        return Profile(name, ((IPEndPoint)listener.LocalEndpoint).Port);
+    }
+
+    private static SanabiProxyProfile Profile(string name, int port) => new()
+    {
+        Name = name,
+        Launcher = new SanabiProxyEndpoint { Protocol = SanabiProxyProtocol.Socks5, Host = "127.0.0.1", Port = port },
+    };
+
+    /// <summary>
+    ///     What MainWindowViewModel.TrySwitchToAccount does for an expired account.
+    /// </summary>
+    private void ShowLoginOf(Guid expired, Guid previouslyActive)
+    {
+        _logins.SetActiveAccountById(previouslyActive);
+        ((LoginManager.ActiveLoginData)Account(expired)).SetStatus(AccountLoginStatus.Expired);
+        _logins.SetActiveAccount(null);
+        _auth.LoginAnswer = expired;
+    }
+
+    private ExpiredLoginViewModel ExpiredScreen(Guid id)
+        => new(null!, _cfg, _authApi, _logins, Account(id)) { EditingPassword = "pass" };
+
+    private LoggedInAccount Account(Guid id) => _logins.Logins.Lookup(id).Value;
+
+    private string Fingerprint(Guid id)
+        => DataManager.DeriveSpoofedFingerprint(unchecked((ulong)_cfg.GetAccountCVar(SanabiAccountCVars.SpoofingSeed, id))).ToString();
+
+    private static async Task WaitForAsync(Func<bool> condition)
+    {
+        using var cancel = new CancellationTokenSource(Timeout);
+        while (!condition())
+            await Task.Delay(10, cancel.Token);
+    }
+
+    private void AssertRequests(params (string Via, string Path, string Fingerprint)[] expected)
+        => Assert.That(_auth.Requests.Select(request => (request.Via, request.Path, request.Fingerprint)), Is.EquivalentTo(expected));
+
+    /// <summary>
+    ///     An auth server on loopback that keeps connections open and records which way each request came.
+    /// </summary>
+    private sealed class FakeAuthServer : IDisposable
+    {
+        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+        private readonly ConcurrentQueue<Request> _requests = new();
+
+        public FakeAuthServer()
+        {
+            _listener.Start();
+            _ = AcceptLoopAsync();
+        }
+
+        public string Url => $"http://127.0.0.1:{((IPEndPoint)_listener.LocalEndpoint).Port}/";
+        public Request[] Requests => _requests.ToArray();
+
+        private async Task AcceptLoopAsync()
+        {
+            while (true)
+            {
+                try
+                {
+                    var client = await _listener.AcceptTcpClientAsync();
+                    _ = ServeAsync(client.GetStream(), via: Direct);
+                }
+                catch (Exception)
+                {
+                    return;
+                }
+            }
+        }
+
+        public async Task ServeAsync(Stream stream, string via)
+        {
+            try
+            {
+                while (true)
+                {
+                    var head = await ReadHeadAsync(stream);
+                    await SkipBodyAsync(stream, head);
+                    var fingerprint = Regex.Match(head, $"^{ConfigConstants.LauncherFingerprintKey}: (.*)\r$", RegexOptions.Multiline);
+                    var path = head.Split(' ')[1].Split('/')[^1];
+                    var token = Regex.Match(head, "SS14Auth (.*)\r").Groups[1].Value;
+                    _requests.Enqueue(new Request(via, path, fingerprint.Groups[1].Value, token));
+
+                    var body = $$"""
+                        {"token":"new","username":"name","userId":"{{LoginAnswer}}","newToken":"new","expireTime":"2100-01-01T00:00:00Z"}
+                        """;
+                    await stream.WriteAsync(Encoding.UTF8.GetBytes(
+                        $"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {body.Length}\r\n\r\n{body}"));
+                }
+            }
+            catch (Exception)
+            {
+                // Closed.
+            }
+        }
+
+        /// <summary>
+        ///     Whose login an authentication request is answered with.
+        /// </summary>
+        public Guid LoginAnswer { get; set; }
+
+        private static async Task<string> ReadHeadAsync(Stream stream)
+        {
+            var head = new StringBuilder();
+            while (!head.ToString().EndsWith("\r\n\r\n", StringComparison.Ordinal))
+                head.Append((char)(await FakeSocks5Server.ReadAsync(stream, 1, CancellationToken.None))[0]);
+
+            return head.ToString();
+        }
+
+        private static async Task SkipBodyAsync(Stream stream, string head)
+        {
+            if (Regex.Match(head, "Content-Length: (\\d+)") is { Success: true } length)
+            {
+                await FakeSocks5Server.ReadAsync(stream, int.Parse(length.Groups[1].Value), CancellationToken.None);
+                return;
+            }
+
+            if (!head.Contains("Transfer-Encoding: chunked"))
+                return;
+
+            // The launcher's bodies are small: one chunk and the end.
+            var body = new StringBuilder();
+            while (!body.ToString().EndsWith("0\r\n\r\n", StringComparison.Ordinal))
+                body.Append((char)(await FakeSocks5Server.ReadAsync(stream, 1, CancellationToken.None))[0]);
+        }
+
+        public void Dispose() => _listener.Dispose();
+
+        public sealed record Request(string Via, string Path, string Fingerprint, string Token);
+    }
+}

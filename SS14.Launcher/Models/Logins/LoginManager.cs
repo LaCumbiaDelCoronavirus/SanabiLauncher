@@ -105,20 +105,28 @@ public sealed class LoginManager : ReactiveObject
 
         BeforeActiveAccountUpdate?.Invoke(ActiveAccount);
 
-        if (newAccountId.HasValue &&
-            _dataManager.GetAccountCVarOrDefault(SanabiAccountCVars.ShouldRegenerateSeed, newAccountId))
-        {
-            // The spoofing seed derives the HWID and launcher fingerprint: generate it from the OS CSPRNG,
-            // never System.Random (which is predictable from observable outputs/time-seeded state).
-            var ulongBytes = (Span<byte>)stackalloc byte[8];
-            RandomNumberGenerator.Fill(ulongBytes);
-
-            _dataManager.SetAccountCVar(SanabiAccountCVars.SpoofingSeed, newAccountId.Value, BitConverter.ToInt64(ulongBytes));
-            _dataManager.SetAccountCVar(SanabiAccountCVars.ShouldRegenerateSeed, newAccountId.Value, false);
-            _dataManager.CommitConfig();
-        }
+        if (newAccountId is { } activatedId)
+            EnsureSpoofingSeed(activatedId);
 
         AfterActiveAccountUpdate?.Invoke(ActiveAccount);
+    }
+
+    /// <summary>
+    ///     Gives the account a spoofing seed of its own if it has none yet. Needs its settings loaded.
+    /// </summary>
+    private void EnsureSpoofingSeed(Guid userId)
+    {
+        if (!_dataManager.GetAccountCVarOrDefault(SanabiAccountCVars.ShouldRegenerateSeed, userId))
+            return;
+
+        // The spoofing seed derives the HWID and launcher fingerprint: generate it from the OS CSPRNG,
+        // never System.Random (which is predictable from observable outputs/time-seeded state).
+        var ulongBytes = (Span<byte>)stackalloc byte[8];
+        RandomNumberGenerator.Fill(ulongBytes);
+
+        _dataManager.SetAccountCVar(SanabiAccountCVars.SpoofingSeed, userId, BitConverter.ToInt64(ulongBytes));
+        _dataManager.SetAccountCVar(SanabiAccountCVars.ShouldRegenerateSeed, userId, false);
+        _dataManager.CommitConfig();
     }
 
     public IObservableCache<LoggedInAccount, Guid> Logins { get; private set; }
@@ -282,14 +290,15 @@ public sealed class LoginManager : ReactiveObject
         // that token stays valid on the server until it expires.
         EnsureAuthServersLoaded(account);
         foreach (var authInfo in account.SupportedAuthServers!)
-            await _authApi.LogoutTokenAsync(account.LoginInfo.Token.Token, authInfo);
+            await _authApi.LogoutTokenAsync(account.LoginInfo.Token.Token, authInfo, account.UserId);
 
         _dataManager.RemoveLogin(account.LoginInfo);
         _dataManager.CommitConfig();
     }
 
     /// <summary>
-    ///     Loads the account's saved auth servers, if <see cref="LoggedInAccount.SupportedAuthServers"/> isn't set yet.
+    ///     Loads the account's settings, if <see cref="LoggedInAccount.SupportedAuthServers"/> isn't set yet: its
+    ///         auth servers, and the proxy profile and fingerprint its requests need.
     /// </summary>
     public void EnsureAuthServersLoaded(LoggedInAccount account)
     {
@@ -299,6 +308,7 @@ public sealed class LoginManager : ReactiveObject
         // An account not activated yet has no settings loaded. Without its saved auth servers, the token
         // would go to the default one, which would then be saved over the user's.
         _dataManager.AssignAccountCVars([account.UserId], typeof(SanabiAccountCVars), overwrite: false);
+        EnsureSpoofingSeed(account.UserId);
         SanabiAuthManager.OnAccountUpdated(account);
     }
 

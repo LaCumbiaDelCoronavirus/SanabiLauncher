@@ -1,3 +1,4 @@
+using System;
 using ReactiveUI.Fody.Helpers;
 using SS14.Launcher.Api;
 using SS14.Launcher.Localization;
@@ -8,6 +9,7 @@ namespace SS14.Launcher.ViewModels.Login;
 public sealed class ForgotPasswordViewModel : BaseLoginViewModel
 {
     private readonly AuthApi _authApi;
+    private readonly Guid? _accountId;
     private readonly LocalizationManager _loc = LocalizationManager.Instance;
 
     [Reactive] public string EditingEmail { get; set; } = "";
@@ -17,10 +19,12 @@ public sealed class ForgotPasswordViewModel : BaseLoginViewModel
 
     public ForgotPasswordViewModel(
         MainWindowLoginViewModel parentVM,
-        AuthApi authApi)
+        AuthApi authApi,
+        Guid? accountId = null)
         : base(parentVM)
     {
         _authApi = authApi;
+        _accountId = accountId;
     }
 
     public async void SubmitPressed()
@@ -38,7 +42,7 @@ public sealed class ForgotPasswordViewModel : BaseLoginViewModel
         try
         {
             BusyText = _loc.GetString("login-forgot-busy-sending");
-            var errors = await _authApi.ForgotPasswordAsync(EditingEmail, authServer);
+            var errors = await _authApi.ForgotPasswordAsync(EditingEmail, authServer, accountId: _accountId);
 
             _errored = errors != null;
 

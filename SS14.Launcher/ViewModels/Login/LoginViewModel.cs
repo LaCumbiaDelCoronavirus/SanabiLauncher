@@ -87,7 +87,7 @@ public class LoginViewModel : BaseLoginViewModel
 
                 loginMgr.EnsureAuthServersLoaded(oldLogin.Value);
                 foreach (var oldAuthServerInfo in oldLogin.Value.SupportedAuthServers!)
-                    await authApi.LogoutTokenAsync(oldLogin.Value.LoginInfo.Token.Token, oldAuthServerInfo);
+                    await authApi.LogoutTokenAsync(oldLogin.Value.LoginInfo.Token.Token, oldAuthServerInfo, loginInfo.UserId);
 
                 // Only after the logout: the old token belongs to the servers saved until now.
                 loginMgr.AdoptAuthServer(oldLogin.Value, request.AuthServerInfo);

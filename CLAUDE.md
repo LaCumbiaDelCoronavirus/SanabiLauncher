@@ -100,11 +100,17 @@ The Proxy tab's profiles (`Sanabi.Framework/Proxy/`, managed launcher-side by
 [`SanabiProxyManager`](SS14.Launcher/Models/SanabiProxy/SanabiProxyManager.cs)) route traffic **fail-closed**: while
 the selected profile is in use, nothing connects until its proxies pass a probe, and nothing connects while it fails.
 Never add a code path that falls back to a direct connection when a proxy is down.
-- **Launcher HTTP** — the shared `HttpClient` (built by `SanabiProxyHttp.CreateHttpClient`) asks the manager for the
-  current proxy on every request (`SanabiLauncherWebProxy`), and its guard handler throws
+- **Launcher HTTP** — the shared `HttpClient` (built by `SanabiProxyHttp.CreateHttpClient`) asks the manager for a
+  route (proxy and fingerprint) on every request (`GetRouteAsync`), and its guard handler throws
   `SanabiProxyBlockedException` while the profile is down. The probe talks to the proxy alone and never names a target to
   it, least of all an SS14 host; wrong credentials of non-SOCKS5 proxies therefore only show up in the first request. Any new launcher network path must go through that
   client. Server pings (ICMP/any pre-connect probe) are **permanently disabled** — not a toggle — because launcher-originated probes to game servers are a detection vector; the display-only host DNS lookup is skipped entirely while a proxy is active (`LazySanabiConfig.ProxyActive`). Never create a standalone `HttpClient`/socket for launcher traffic (the old HTTP self-test did, bypassing the proxy gate and identity headers), and never resolve target hostnames locally when a proxy is active (.NET would do so for plain `SOCKS4`, so launcher HTTP refuses that protocol). The selected account is restored before the UI starts any traffic so its proxy/fingerprint apply to the first request, and IPC pipes are `CurrentUserOnly`.
+- **Requests of one account** — a request carrying a stored account's token, password or email must be marked with
+  `SanabiAccountRequest.ForAccount(userId)`; `AuthApi` does it. It then uses that account's own profile and fingerprint,
+  whichever account is active, and is blocked if that profile fails its check. No global state changes, so parallel
+  requests and leaving the login screen are safe. The account's CVars must be loaded (`EnsureAuthServersLoaded`),
+  otherwise the request is refused. The guard keeps separate connections per proxy, proxy login and fingerprint, as .NET
+  pools by proxy address only.
 - **Game UDP** — Lidgren sends via raw `sendto`/`recvfrom` P/Invoke, which Harmony can't intercept. So `Connector`
   starts a `SanabiSocks5UdpRelay` (SOCKS5 UDP ASSOCIATE) in the launcher process and gives the game the relay's
   loopback address as `--connect-address`; the game never learns the real server address.

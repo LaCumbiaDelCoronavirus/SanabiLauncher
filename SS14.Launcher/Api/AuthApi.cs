@@ -12,6 +12,7 @@ using Serilog;
 using SS14.Launcher.Localization;
 using SS14.Launcher.Models;
 using SS14.Launcher.Models.Data;
+using SS14.Launcher.Models.SanabiProxy;
 using SS14.Launcher.Utility;
 
 namespace SS14.Launcher.Api;
@@ -55,6 +56,14 @@ public sealed class AuthApi
         return new[] { LocalizationManager.Instance.GetString("auth-error-connection") };
     }
 
+    /// <param name="accountId">The stored account the request belongs to, if any.</param>
+    private Task<HttpResponseMessage> PostAsync<T>(UrlFallbackSet url, T body, Guid? accountId)
+    {
+        var content = JsonContent.Create(body);
+        return url.SendAsync(_httpClient,
+            target => new HttpRequestMessage(HttpMethod.Post, target) { Content = content }.ForAccount(accountId));
+    }
+
     private const string UnknownErrorText = "Server returned unknown error";
 
     public async Task<AuthenticateResult> AuthenticateAsync(AuthenticateRequest request)
@@ -64,7 +73,8 @@ public sealed class AuthApi
         {
             var authUrl = request.AuthServerInfo.GetAuthUrl();
 
-            using var resp = await _httpClient.PostAsJsonAsync(authUrl, request);
+            // Only a stored account logs in again by its ID.
+            using var resp = await PostAsync(authUrl, request, request.UserId);
 
             if (resp.IsSuccessStatusCode)
             {
@@ -147,8 +157,9 @@ public sealed class AuthApi
         }
     }
 
+    /// <param name="accountId">The stored account whose password was forgotten, if known.</param>
     /// <returns>Any errors that occured</returns>
-    public async Task<string[]?> ForgotPasswordAsync(string email, AuthServerInfo authServerInfo)
+    public async Task<string[]?> ForgotPasswordAsync(string email, AuthServerInfo authServerInfo, Guid? accountId = null)
     {
         BeforeAuthCall();
         try
@@ -157,7 +168,7 @@ public sealed class AuthApi
 
             var authUrl = authServerInfo.GetResetPasswordUrl();
 
-            using var resp = await _httpClient.PostAsJsonAsync(authUrl, request);
+            using var resp = await PostAsync(authUrl, request, accountId);
 
             if (resp.IsSuccessStatusCode)
             {
@@ -251,7 +262,8 @@ public sealed class AuthApi
         }
     }
 
-    public async Task LogoutTokenAsync(string token, AuthServerInfo authServerInfo)
+    /// <param name="accountId">The account the token belongs to.</param>
+    public async Task LogoutTokenAsync(string token, AuthServerInfo authServerInfo, Guid accountId)
     {
         BeforeAuthCall();
         try
@@ -260,7 +272,7 @@ public sealed class AuthApi
 
             var authUrl = authServerInfo.GetLogoutUrl();
 
-            using var resp = await _httpClient.PostAsJsonAsync(authUrl, request);
+            using var resp = await PostAsync(authUrl, request, accountId);
 
             if (resp.IsSuccessStatusCode)
             {

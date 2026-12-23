@@ -1,5 +1,6 @@
 using System;
-using System.Net;
+using System.Collections.Concurrent;
+using System.Linq;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
@@ -14,20 +15,11 @@ namespace SS14.Launcher.Models.SanabiProxy;
 public interface ISanabiProxyGate
 {
     /// <summary>
-    ///     The proxy launcher HTTP traffic must go through right now, or null to connect directly.
+    ///     Decides how a request travels, and returns once it may. Waits out an in-progress first health check.
     /// </summary>
-    SanabiProxyEndpoint? LauncherProxy { get; }
-
-    /// <summary>
-    ///     Whether a proxy profile is in use at all (launcher, game, or both).
-    /// </summary>
-    bool IsProxyActive { get; }
-
-    /// <summary>
-    ///     Returns once traffic may flow. Waits out an in-progress first health check.
-    /// </summary>
-    /// <exception cref="SanabiProxyBlockedException">The active profile isn't working, so nothing may connect.</exception>
-    ValueTask EnsureTrafficAllowedAsync(CancellationToken cancel);
+    /// <param name="accountId">The account the request belongs to, or null for the profile in use.</param>
+    /// <exception cref="SanabiProxyBlockedException">The profile isn't working, so nothing may connect.</exception>
+    ValueTask<SanabiLauncherRoute> GetRouteAsync(Guid? accountId, CancellationToken cancel);
 
     /// <summary>
     ///     A proxied connection just failed in a way that suggests the proxy is down; re-check it now rather than
@@ -35,6 +27,21 @@ public interface ISanabiProxyGate
     /// </summary>
     void ReportPossibleFailure();
 }
+
+/// <summary>
+///     How one request travels. A snapshot, so switching profiles can't redirect a request already let through.
+/// </summary>
+/// <param name="Proxy">The proxy to use, or null to connect as if there were no proxy profiles.</param>
+public sealed record SanabiLauncherRoute(SanabiProxyEndpoint? Proxy)
+{
+    /// <summary>
+    ///     Replaces the identity the request was made with, or null to leave it.
+    /// </summary>
+    public SanabiRouteIdentity? Identity { get; init; }
+}
+
+/// <param name="Fingerprint">The launcher fingerprint to send, or null if none may be sent.</param>
+public sealed record SanabiRouteIdentity(string? Fingerprint);
 
 /// <summary>
 ///     Thrown instead of connecting while the active proxy profile isn't working. Derives from
@@ -52,110 +59,100 @@ public static class SanabiProxyHttp
 {
     /// <summary>
     ///     Builds the launcher's shared <see cref="HttpClient"/>: the usual Happy Eyeballs handler, routed through
-    ///         whichever launcher proxy <paramref name="gate"/> says is active, behind a guard that refuses to
-    ///         send anything while the active profile is down.
+    ///         whichever launcher proxy <paramref name="gate"/> picks for each request, behind a guard that refuses
+    ///         to send anything while that profile is down.
     /// </summary>
     public static HttpClient CreateHttpClient(ISanabiProxyGate gate)
-        => new(CreateHandler(gate, HappyEyeballsHttp.CreateHttpHandler()));
+        => new(CreateHandler(gate, CreateNetworkHandler));
 
     /// <summary>
-    ///     Wraps <paramref name="innerHandler"/> with the proxy and the guard. Split out so tests can supply the
-    ///         inner handler.
+    ///     Split out so tests can supply the handlers that would do the networking.
     /// </summary>
-    public static HttpMessageHandler CreateHandler(ISanabiProxyGate gate, HttpMessageHandler innerHandler)
-    {
-        if (innerHandler is SocketsHttpHandler socketsHandler)
-        {
-            // With a proxy set, SocketsHttpHandler hands the proxy's address (not the target's) to its
-            // ConnectCallback and then speaks the proxy protocol itself, so Happy Eyeballs keeps working.
-            socketsHandler.UseProxy = true;
-            socketsHandler.Proxy = new SanabiLauncherWebProxy(gate);
-        }
+    public static HttpMessageHandler CreateHandler(
+        ISanabiProxyGate gate,
+        Func<SanabiProxyEndpoint?, HttpMessageHandler> createNetworkHandler)
+        => new SanabiProxyGuardHandler(gate, createNetworkHandler);
 
-        return new SanabiProxyGuardHandler(gate, innerHandler);
+    private static HttpMessageHandler CreateNetworkHandler(SanabiProxyEndpoint? proxy)
+    {
+        // With a proxy set, SocketsHttpHandler hands the proxy's address (not the target's) to its
+        // ConnectCallback and then speaks the proxy protocol itself, so Happy Eyeballs keeps working.
+        // Without one, it uses the system proxy, exactly as an unconfigured handler would.
+        var handler = HappyEyeballsHttp.CreateHttpHandler();
+        handler.UseProxy = true;
+        handler.Proxy = proxy?.CreateWebProxy();
+        return handler;
     }
 }
 
 /// <summary>
-///     An <see cref="IWebProxy"/> that follows the active proxy profile. A handler's proxy can't be swapped
-///         after its first request, so instead this one is asked afresh on every request. With no launcher
-///         proxy active it defers to the system proxy, exactly as an unconfigured handler would.
+///     Refuses every request while its proxy profile isn't working, so a dead proxy can never mean
+///         "connect directly instead", and sends the others through a handler of their own proxy and fingerprint.
+///
+///     .NET pools connections by proxy address but not by proxy login, and doesn't know about fingerprints. With one
+///         handler for all, a request could travel over a connection opened for another account.
 /// </summary>
-internal sealed class SanabiLauncherWebProxy : IWebProxy
+internal sealed class SanabiProxyGuardHandler(
+    ISanabiProxyGate gate,
+    Func<SanabiProxyEndpoint?, HttpMessageHandler> createNetworkHandler) : HttpMessageHandler
 {
-    private readonly ISanabiProxyGate _gate;
-    private readonly IWebProxy _systemProxy = HttpClient.DefaultProxy;
-
-    public SanabiLauncherWebProxy(ISanabiProxyGate gate)
-    {
-        _gate = gate;
-        Credentials = new DynamicCredentials(this);
-    }
-
-    // SocketsHttpHandler reads this once and keeps it, so it must itself look up the current profile's credentials.
-    public ICredentials? Credentials { get; set; }
-
-    public Uri? GetProxy(Uri destination)
-        => _gate.LauncherProxy is { } proxy ? proxy.ToUri() : _systemProxy.GetProxy(destination);
-
-    public bool IsBypassed(Uri host)
-        => _gate.LauncherProxy == null && _systemProxy.IsBypassed(host);
-
-    private sealed class DynamicCredentials(SanabiLauncherWebProxy owner) : ICredentials
-    {
-        public NetworkCredential? GetCredential(Uri uri, string authType)
-        {
-            if (owner._gate.LauncherProxy is { } proxy)
-                return proxy.Matches(uri) ? proxy.GetCredential() : null;
-
-            return owner._systemProxy.Credentials?.GetCredential(uri, authType);
-        }
-    }
-}
-
-/// <summary>
-///     Refuses every request while the active proxy profile isn't working, so a dead proxy can never mean
-///         "connect directly instead".
-/// </summary>
-internal sealed class SanabiProxyGuardHandler : DelegatingHandler
-{
-    private readonly ISanabiProxyGate _gate;
-
-    public SanabiProxyGuardHandler(ISanabiProxyGate gate, HttpMessageHandler innerHandler) : base(innerHandler)
-    {
-        _gate = gate;
-    }
+    // Never evicted: one entry per proxy and fingerprint used since the start, and idle connections close by themselves.
+    private readonly ConcurrentDictionary<PoolKey, Lazy<HttpMessageInvoker>> _pools = new();
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        await _gate.EnsureTrafficAllowedAsync(cancellationToken).ConfigureAwait(false);
-        ThrowIfTargetsResolvedLocally(_gate.LauncherProxy);
+        var route = await gate.GetRouteAsync(SanabiAccountRequest.GetAccount(request), cancellationToken).ConfigureAwait(false);
+        var pool = PreparePool(request, route);
 
         try
         {
-            return await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            return await pool.SendAsync(request, cancellationToken).ConfigureAwait(false);
         }
-        catch (HttpRequestException e) when (IsPossibleProxyFailure(e))
+        catch (HttpRequestException e) when (IsPossibleProxyFailure(route, e))
         {
-            _gate.ReportPossibleFailure();
+            gate.ReportPossibleFailure();
             throw;
         }
     }
 
     protected override HttpResponseMessage Send(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        _gate.EnsureTrafficAllowedAsync(cancellationToken).AsTask().GetAwaiter().GetResult();
-        ThrowIfTargetsResolvedLocally(_gate.LauncherProxy);
+        var route = gate.GetRouteAsync(SanabiAccountRequest.GetAccount(request), cancellationToken).AsTask().GetAwaiter().GetResult();
+        var pool = PreparePool(request, route);
 
         try
         {
-            return base.Send(request, cancellationToken);
+            return pool.Send(request, cancellationToken);
         }
-        catch (HttpRequestException e) when (IsPossibleProxyFailure(e))
+        catch (HttpRequestException e) when (IsPossibleProxyFailure(route, e))
         {
-            _gate.ReportPossibleFailure();
+            gate.ReportPossibleFailure();
             throw;
         }
+    }
+
+    /// <summary>
+    ///     Applies the route's identity to the request and returns the connections it may use.
+    /// </summary>
+    private HttpMessageInvoker PreparePool(HttpRequestMessage request, SanabiLauncherRoute route)
+    {
+        ThrowIfTargetsResolvedLocally(route.Proxy);
+
+        if (route.Identity is { } identity)
+        {
+            // HttpClient already added the one of the account active when the request was made.
+            request.Headers.Remove(ConfigConstants.LauncherFingerprintKey);
+            if (identity.Fingerprint is { } routeFingerprint)
+                request.Headers.Add(ConfigConstants.LauncherFingerprintKey, routeFingerprint);
+        }
+
+        var fingerprint = request.Headers.TryGetValues(ConfigConstants.LauncherFingerprintKey, out var values)
+            ? values.FirstOrDefault()
+            : null;
+
+        return _pools.GetOrAdd(
+            PoolKey.Create(route.Proxy, fingerprint),
+            _ => new Lazy<HttpMessageInvoker>(() => new HttpMessageInvoker(createNetworkHandler(route.Proxy)))).Value;
     }
 
     /// <summary>
@@ -167,7 +164,30 @@ internal sealed class SanabiProxyGuardHandler : DelegatingHandler
             throw new SanabiProxyBlockedException(proxy.DisplayString, SanabiProxyEndpoint.ResolvesTargetsLocallyReason);
     }
 
-    private bool IsPossibleProxyFailure(HttpRequestException e)
-        => _gate.LauncherProxy != null &&
+    private static bool IsPossibleProxyFailure(SanabiLauncherRoute route, HttpRequestException e)
+        => route.Proxy != null &&
            e.HttpRequestError is HttpRequestError.ProxyTunnelError or HttpRequestError.ConnectionError;
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            foreach (var pool in _pools.Values)
+                pool.Value.Dispose();
+        }
+
+        base.Dispose(disposing);
+    }
+
+    private readonly record struct PoolKey(
+        SanabiProxyProtocol? Protocol,
+        string? Host,
+        int? Port,
+        string? Username,
+        string? Password,
+        string? Fingerprint)
+    {
+        public static PoolKey Create(SanabiProxyEndpoint? proxy, string? fingerprint)
+            => new(proxy?.Protocol, proxy?.Host, proxy?.Port, proxy?.Username, proxy?.Password, fingerprint);
+    }
 }
