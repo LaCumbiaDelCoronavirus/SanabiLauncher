@@ -441,8 +441,17 @@ public sealed class SanabiDownloadTest : IDisposable
         Assert.That(read.IsCompleted, Is.False, "Closed a working connection");
 
         SanabiNetworkWatcher.CloseOrphanedConnections(new HashSet<string>());
-        Assert.That(async () => await read, Throws.InstanceOf<IOException>().Or.InstanceOf<OperationCanceledException>());
-        Assert.That(_timeout.IsCancellationRequested, Is.False);
+        // Closing the socket ends the pending read with an exception or as the end of the stream, whichever is noticed
+        // first. Downloads treat an early end as a failure too.
+        try
+        {
+            Assert.That(await read, Is.Zero);
+        }
+        catch (Exception e) when (e is IOException or OperationCanceledException)
+        {
+        }
+
+        Assert.That(_timeout.IsCancellationRequested, Is.False, "Closing the connection didn't end the read");
     }
 
     [Test]
