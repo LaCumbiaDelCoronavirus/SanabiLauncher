@@ -298,7 +298,10 @@ public partial class ConnectingViewModel : ViewModelBase
     {
         // The connector subscriptions stay: a crash report arrives after the overlay has closed.
         _updaterSubscriptions.Dispose();
-        _windowVm.ConnectingVM = null;
+
+        // This runs again when the game exits, by which time another connection's overlay may be up.
+        if (_windowVm.ConnectingVM == this)
+            _windowVm.ConnectingVM = null;
     }
 
     public void Cancel()

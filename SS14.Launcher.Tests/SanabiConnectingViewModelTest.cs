@@ -84,6 +84,29 @@ public sealed class SanabiConnectingViewModelTest
         Assert.That(changed, Does.Contain(nameof(ConnectingViewModel.HasCrashReport)));
     }
 
+    [Test]
+    public void AGameExitingDoesNotCloseAnotherConnectionsOverlay()
+    {
+        Locator.CurrentMutable.RegisterConstant(Uninitialized<Updater>());
+        var settings = new DataManager(); // Never loaded, so nothing is read from or written to disk.
+        settings.InitializeCVars();
+        Locator.CurrentMutable.RegisterConstant(settings);
+        var window = Uninitialized<MainWindowViewModel>();
+        var firstConnector = Uninitialized<Connector>();
+        var first = new ConnectingViewModel(firstConnector, window, null, ConnectingViewModel.ConnectionType.Server);
+        window.ConnectingVM = first;
+
+        Set(firstConnector, nameof(Connector.Status), Connector.ConnectionStatus.ClientRunning);
+        Assert.That(window.ConnectingVM, Is.Null, "Its own overlay should close");
+
+        var second = new ConnectingViewModel(Uninitialized<Connector>(), window, null,
+            ConnectingViewModel.ConnectionType.Server);
+        window.ConnectingVM = second;
+        Set(firstConnector, nameof(Connector.Status), Connector.ConnectionStatus.ClientExited);
+
+        Assert.That(window.ConnectingVM, Is.SameAs(second));
+    }
+
     private static T Uninitialized<T>() => (T)RuntimeHelpers.GetUninitializedObject(typeof(T));
 
     private static void Set(object target, string property, object value)

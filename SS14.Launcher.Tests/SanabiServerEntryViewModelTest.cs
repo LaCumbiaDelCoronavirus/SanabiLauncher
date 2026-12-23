@@ -150,6 +150,32 @@ public sealed class SanabiServerEntryViewModelTest
         Assert.That(data.MiscDataUpdateCallback, Is.Null);
     }
 
+    [Test]
+    public void MapAndGamemodeAreShownAsTheyArrive()
+    {
+        // The status cache wants one, nothing is sent through it.
+        var handler = Handler();
+        Locator.CurrentMutable.RegisterConstant(new HttpClient(handler));
+        var statuses = new ServerStatusCache();
+        Locator.CurrentMutable.UnregisterCurrent<HttpClient>();
+        var data = statuses.GetStatusFor(Server);
+        var entry = new ServerEntryViewModel(null!, data, statuses, Settings()) { IsActive = true };
+        var changed = new List<string?>();
+        entry.PropertyChanged += (_, args) => changed.Add(args.PropertyName);
+        string[] shown = [nameof(ServerEntryViewModel.MapName), nameof(ServerEntryViewModel.DisplayedPreset)];
+
+        // The placeholder shown without a value depends on this.
+        data.Status = ServerStatusCode.Online;
+        Assert.That(changed, Is.SupersetOf(shown));
+
+        changed.Clear();
+        data.MapName = "Box";
+        data.Preset = "Secret";
+        Assert.That(changed, Is.SupersetOf(shown));
+        entry.IsActive = false;
+        Assert.That(handler.Requests, Is.Empty);
+    }
+
     [TestCase(true)]
     [TestCase(false)]
     public async Task ARefreshedFavouriteFetchesItsDetailsAgainOnce(bool onScreenDuringRefresh)

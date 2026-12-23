@@ -304,7 +304,18 @@ public sealed class ServerEntryViewModel : ObservableRecipient, IRecipient<Favor
                 OnPropertyChanged(nameof(PlayerCountString));
                 OnPropertyChanged(nameof(Description));
                 OnPropertyChanged(nameof(HaveData));
+                // Which placeholder they show depends on being online.
+                OnPropertyChanged(nameof(MapName));
+                OnPropertyChanged(nameof(DisplayedPreset));
                 CheckUpdateInfo(retryFailed: true);
+                break;
+
+            case nameof(ServerStatusData.MapName):
+                OnPropertyChanged(nameof(MapName));
+                break;
+
+            case nameof(ServerStatusData.Preset):
+                OnPropertyChanged(nameof(DisplayedPreset));
                 break;
 
             case nameof(IServerStatusData.Name):
