@@ -15,7 +15,13 @@ namespace SS14.Launcher.Models;
 /// <summary>
 /// Fetches and caches information from <see cref="ConfigConstants.UrlLauncherInfo"/>.
 /// </summary>
-public sealed class LauncherInfoManager(HttpClient httpClient)
+/// <param name="httpClient">The launcher's shared client.</param>
+/// <param name="wait">Waits between attempts, see <see cref="SanabiRetry"/>.</param>
+/// <param name="attemptTimeout">How long each attempt may take, 4.5 seconds by default.</param>
+public sealed class LauncherInfoManager(
+    HttpClient httpClient,
+    Func<TimeSpan, Task>? wait = null,
+    TimeSpan? attemptTimeout = null)
 {
     private const string FallbackLocale = "en-US";
 
@@ -43,14 +49,15 @@ public sealed class LauncherInfoManager(HttpClient httpClient)
 
     private async Task LoadData()
     {
-        using var timeout = new CancellationTokenSource(4500);
         LauncherInfoModel info;
         try
         {
             Log.Debug("Loading launcher info... {Url}", ConfigConstants.UrlLauncherInfo);
-            // Footprint: one attempt, as vanilla makes for its startup info. A failed or unusable response uses
-            // the embedded fallback until the next start; never add a retry or a second source.
-            info = Validate(await ConfigConstants.UrlLauncherInfo.GetFromJsonAsync<LauncherInfoModel>(httpClient, cancel: timeout.Token));
+            info = Validate(await SanabiRetry.RunAsync(async () =>
+            {
+                using var timeout = new CancellationTokenSource(attemptTimeout ?? TimeSpan.FromSeconds(4.5));
+                return await ConfigConstants.UrlLauncherInfo.GetFromJsonAsync<LauncherInfoModel>(httpClient, cancel: timeout.Token);
+            }, wait: wait));
         }
         catch (Exception e)
         {

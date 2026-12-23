@@ -17,11 +17,23 @@ internal static class SanabiChangelogMediaDownload
 
     public static readonly TimeSpan StallTimeout = TimeSpan.FromSeconds(30);
 
+    /// <summary>
+    ///     Downloads the image, trying again after network trouble (see <see cref="SanabiRetry"/>).
+    /// </summary>
     /// <exception cref="InvalidDataException">The image is larger than <paramref name="maxBytes"/>.</exception>
-    /// <exception cref="TimeoutException">The server stopped sending.</exception>
-    public static async Task<MemoryStream> DownloadAsync(HttpClient http, Uri uri, int maxBytes, TimeSpan stallTimeout)
+    /// <exception cref="TimeoutException">The server stopped sending, on the last attempt too.</exception>
+    public static Task<MemoryStream> DownloadAsync(
+        HttpClient http,
+        Uri uri,
+        int maxBytes,
+        TimeSpan stallTimeout,
+        Func<TimeSpan, Task>? wait = null)
     {
-        // Footprint: one plain GET, no retry and no ranged resume. A failed image stays missing until the next start.
+        return SanabiRetry.RunAsync(() => AttemptAsync(http, uri, maxBytes, stallTimeout), wait: wait);
+    }
+
+    private static async Task<MemoryStream> AttemptAsync(HttpClient http, Uri uri, int maxBytes, TimeSpan stallTimeout)
+    {
         using var response = await http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
 

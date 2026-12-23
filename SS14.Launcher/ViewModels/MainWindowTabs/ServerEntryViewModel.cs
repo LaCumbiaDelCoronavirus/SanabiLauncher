@@ -261,7 +261,7 @@ public sealed class ServerEntryViewModel : ObservableRecipient, IRecipient<Favor
         OnPropertyChanged(string.Empty);
 
         // Footprint: coming back into view sends nothing for details already asked for, so an open entry may show
-        // older details, or a failure, until refresh. Vanilla keeps no entry across a re-filter. Only a request a
+        // older details, or a failure, until refresh. Don't send more than one per refresh. Only a request a
         // refresh left owing (NotFetched) is sent; don't retry failed ones here.
         CheckUpdateInfo(retryFailed: false);
     }
