@@ -49,7 +49,7 @@ Scope is the whole tree, or the area the user names. Never skip code because it 
 | Check | Start at |
 | --- | --- |
 | Shared headers, HTTP version, TLS, redirects, connection reuse | `Program.cs` (HttpClient), `HappyEyeballsHttp.cs`, `SanabiProxyHttp.cs` |
-| Startup: which requests, what order, how often | `Program.cs`, `MainWindowViewModel`, `SanabiUpstreamMimicry` |
+| Startup with no, one and several accounts: which requests, what order, how often | `Program.cs`, `MainWindowViewModel`, `SanabiUpstreamMimicry` |
 | Auth: paths, bodies, field names and null handling, when tokens are refreshed | `AuthApi`, `LoginManager`, `SanabiAuthManager`, `ViewModels/Login/` |
 | Hub and server status: count per refresh, filter, expand | `ServerListCache`, `ServerStatusCache`, `ServerEntryViewModel` |
 | Downloads, from game servers above all: ranges, parallelism, retries, order of file indices, `OPTIONS` timing, conditional headers, zips | `SanabiDownload/`, `Updater*.cs`, `EngineManagerDynamic*.cs` |
@@ -64,7 +64,7 @@ for paths no table row covers. Every hit must be explained.
 
 - **Accounts stay apart.** Does one action contact services for several accounts, or carry one account's token,
   fingerprint, proxy or auth server into another's request? Anything that does needs a `SanabiConfirmButton` or a fix.
-  Startup, switching, adding an account, logging in again after expiry, refreshing and logging out must all apply that
+  Startup, switching, adding an account, logging in by name to a stored one, logging in again after expiry, refreshing and logging out must all apply that
   account's proxy and fingerprint before its first request.
 - **Fail closed.** Everything goes through the shared `HttpClient`. With a proxy profile down nothing connects, and with
   one active no target name is resolved locally.
@@ -82,6 +82,18 @@ you confirmed by a test or run, and what you only read. List what you checked an
 A deliberate difference (retrying downloads, the proxy relay, mimicry) is reported as deliberate, not as a bug.
 An audit changes nothing. Fix after the user agrees, one commit per finding, each with a regression test. If a released
 version leaked something, tell the user plainly: only an update stops it.
+
+## Accepted differences
+
+The user decided to keep these. Don't report them again unless they changed or got worse; do check that they still hold.
+
+- **The hub list loads at startup without an account.** Vanilla waits for a login. "Start launcher on login menu" avoids it.
+- **No token check at startup**, only before the first launch. Vanilla checks every stored account, which would link them.
+- **Expanding an entry of the server list looks up its host name**, unless a proxy profile is in use.
+- **Connections close sooner than vanilla's** (30 s idle, 5 min lifetime).
+- **Interrupted downloads are retried**, from game servers too: one request at a time, for what is missing.
+- **Hosts that aren't the game server are downloaded from in parallel**, a community's own CDN included.
+- **The proxy relay for game UDP**, and the copied `info.json` request (`SanabiUpstreamMimicry`).
 
 ## Limits
 

@@ -105,9 +105,12 @@ Never add a code path that falls back to a direct connection when a proxy is dow
   `SanabiProxyBlockedException` while the profile is down. The probe talks to the proxy alone and never names a target to
   it, least of all an SS14 host; wrong credentials of non-SOCKS5 proxies therefore only show up in the first request. Any new launcher network path must go through that
   client. Server pings (ICMP/any pre-connect probe) are **permanently disabled** — not a toggle — because launcher-originated probes to game servers are a detection vector; the display-only host DNS lookup is skipped entirely while a proxy is active (`LazySanabiConfig.ProxyActive`). Never create a standalone `HttpClient`/socket for launcher traffic (the old HTTP self-test did, bypassing the proxy gate and identity headers), and never resolve target hostnames locally when a proxy is active (.NET would do so for plain `SOCKS4`, so launcher HTTP refuses that protocol). The selected account is restored before the UI starts any traffic so its proxy/fingerprint apply to the first request, and IPC pipes are `CurrentUserOnly`.
+- **Proxy and fingerprint in use** are published as one object (`SanabiProxyManager.IdentityInUse`), so a request during an
+  account switch can't mix two accounts. Never read them separately for a request.
 - **Requests of one account** — a request carrying a stored account's token, password or email must be marked with
   `SanabiAccountRequest.ForAccount(userId)`; `AuthApi` does it. It then uses that account's own profile and fingerprint,
-  whichever account is active, and is blocked if that profile fails its check. No global state changes, so parallel
+  whichever account is active, and is blocked if that profile fails its check. A login by name sets `StoredAccountId`
+  (`LoginManager.FindStoredAccount`) for the same reason. No global state changes, so parallel
   requests and leaving the login screen are safe. The account's CVars must be loaded (`EnsureAuthServersLoaded`),
   otherwise the request is refused. The guard keeps separate connections per proxy, proxy login and fingerprint, as .NET
   pools by proxy address only.
@@ -133,6 +136,7 @@ anything an SS14 service or server could notice, and to audit existing code.
 Anything given up for this gets a comment at the spot starting `Footprint:`, saying what was given up, what vanilla
 does and what must not change. Find them with `grep -rn "Footprint:" --include="*.cs" .`. Those spanning several files:
 - **No automatic retries** for server status, server info, hub and auth requests. A failure stands until the user acts.
+  Asking the official hub, auth and `info.json` fallback hosts through `UrlFallbackSet` isn't a retry: vanilla does it too.
 - **Expanded server entries reuse fetched details until refresh.** Scrolling or filtering one back into view doesn't
   fetch them again.
 
@@ -407,8 +411,8 @@ Current members:
 - **`SpoofingSeed`** (`long`, a bit-reinterpreted `ulong`) — the seed the HWID spoofer
   ([`HwidPatch`](Sanabi.Framework/Game/Patches/HwidPatch.cs)) and the spoofed fingerprint derive from. Per-account
   so each account presents its own stable-but-distinct HWID.
-- **`ShouldRegenerateSeed`** (`bool`) — when set, a fresh `SpoofingSeed` is generated the next time the account
-  becomes active, then cleared.
+- **`ShouldRegenerateSeed`** (`bool`) — when set, a fresh `SpoofingSeed` is generated the next time the account's settings
+  are loaded (when it becomes active, or before the first request of its own), then cleared.
 - **`AuthServers`** (`string`) — the account's auth-server URL set (vertical-bar-separated sets, comma-separated
   fallbacks); a sentinel default (`AuthServersDefaultSerializedNullEscapeValue`) means "unset, use the default".
 - **`ProxyProfile`** (`string`) — id of the proxy profile the account uses; empty (or a deleted id) means none. The
