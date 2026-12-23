@@ -147,35 +147,6 @@ public sealed class AuthApi
         }
     }
 
-    /// <returns>Any errors that occured</returns>
-    public async Task<string[]?> ForgotPasswordAsync(string email, AuthServerInfo authServerInfo)
-    {
-        BeforeAuthCall();
-        try
-        {
-            var request = new ResetPasswordRequest(email);
-
-            var authUrl = authServerInfo.GetResetPasswordUrl();
-
-            using var resp = await _httpClient.PostAsJsonAsync(authUrl, request);
-
-            if (resp.IsSuccessStatusCode)
-            {
-                return null;
-            }
-
-            // Unknown error? uh oh.
-            Log.Error("Server returned unexpected HTTP status code: {responseCode}", resp.StatusCode);
-            Log.Debug("Response for error:\n{response}\n{content}", resp, await resp.Content.ReadAsStringAsync());
-            return new[] { UnknownErrorText };
-        }
-        catch (Exception e) when (IsConnectionError(e))
-        {
-            Log.Error(e, "Connection error in ForgotPasswordAsync");
-            return ConnectionErrors(e);
-        }
-    }
-
     public async Task<string[]?> ResendConfirmationAsync(string email, AuthServerInfo authServerInfo)
     {
         BeforeAuthCall();
@@ -362,8 +333,6 @@ public sealed class AuthApi
     public sealed record RegisterResponse(RegisterResponseStatus Status);
 
     public sealed record RegisterResponseError(string[]? Errors);
-
-    public sealed record ResetPasswordRequest(string Email);
 
     public sealed record ResendConfirmationRequest(string Email);
 
