@@ -86,6 +86,7 @@ public class LoginViewModel : BaseLoginViewModel
                 // This also has the upside of re-available-ing the account
                 // if the user used the main login prompt on an account we already had, but as expired.
 
+                loginMgr.EnsureAuthServersLoaded(oldLogin.Value);
                 foreach (var oldAuthServerInfo in oldLogin.Value.SupportedAuthServers!)
                     await authApi.LogoutTokenAsync(oldLogin.Value.LoginInfo.Token.Token, oldAuthServerInfo);
 

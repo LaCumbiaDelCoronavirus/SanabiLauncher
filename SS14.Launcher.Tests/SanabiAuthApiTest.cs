@@ -36,7 +36,7 @@ public sealed class SanabiAuthApiTest
     }
 
     [OneTimeSetUp]
-    public void RegisterLocalization()
+    public static void RegisterLocalization()
     {
         // The real strings need Avalonia's asset loader. With no strings, GetString returns the key.
         var loc = new LocalizationManager(null!);
@@ -47,7 +47,7 @@ public sealed class SanabiAuthApiTest
     }
 
     [OneTimeTearDown]
-    public void UnregisterLocalization() => Locator.CurrentMutable.UnregisterCurrent<LocalizationManager>();
+    public static void UnregisterLocalization() => Locator.CurrentMutable.UnregisterCurrent<LocalizationManager>();
 
     [Test]
     public async Task RequestsThatCannotSucceedReportAnErrorAfterOneAttempt(

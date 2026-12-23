@@ -265,6 +265,20 @@ public sealed class LoginManager : ReactiveObject
         _dataManager.CommitConfig();
     }
 
+    /// <summary>
+    ///     Loads the account's saved auth servers, if <see cref="LoggedInAccount.SupportedAuthServers"/> isn't set yet.
+    /// </summary>
+    public void EnsureAuthServersLoaded(LoggedInAccount account)
+    {
+        if (account.SupportedAuthServers is { })
+            return;
+
+        // An account not activated yet has no settings loaded. Without its saved auth servers, the token
+        // would go to the default one, which would then be saved over the user's.
+        _dataManager.AssignAccountCVars([account.UserId], typeof(SanabiAccountCVars), overwrite: false);
+        SanabiAuthManager.OnAccountUpdated(account);
+    }
+
     /// <exception cref="AuthApiException">Thrown if an API error occured.</exception>
     public Task<AccountLoginStatus> UpdateSingleAccountStatus(LoggedInAccount account)
     {
@@ -273,14 +287,7 @@ public sealed class LoginManager : ReactiveObject
 
     private async Task<AccountLoginStatus> UpdateSingleAccountStatus(ActiveLoginData data)
     {
-        // Update auth servers if needed
-        if (data.SupportedAuthServers is not { })
-        {
-            // An account not activated yet has no settings loaded. Without its saved auth servers, the token
-            // would go to the default one, which would then be saved over the user's.
-            _dataManager.AssignAccountCVars([data.UserId], typeof(SanabiAccountCVars), overwrite: false);
-            SanabiAuthManager.OnAccountUpdated(data);
-        }
+        EnsureAuthServersLoaded(data);
 
         foreach (var authInfo in data.SupportedAuthServers!)
         {

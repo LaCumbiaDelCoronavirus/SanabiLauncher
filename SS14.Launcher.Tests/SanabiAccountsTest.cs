@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -13,6 +14,7 @@ using SS14.Launcher.Api;
 using SS14.Launcher.Models;
 using SS14.Launcher.Models.Data;
 using SS14.Launcher.Models.Logins;
+using SS14.Launcher.ViewModels.Login;
 using static SS14.Launcher.Tests.SanabiRecordingHttpHandler;
 
 namespace SS14.Launcher.Tests;
@@ -28,6 +30,13 @@ public sealed class SanabiAccountsTest
 
     private static string SettingsDb
         => $"Data Source={Path.Combine(LauncherPaths.DirUserData, "settings.db")};Mode=ReadWriteCreate";
+
+    // DoLogin looks the strings up even when the login succeeded.
+    [OneTimeSetUp]
+    public void RegisterLocalization() => SanabiAuthApiTest.RegisterLocalization();
+
+    [OneTimeTearDown]
+    public void UnregisterLocalization() => SanabiAuthApiTest.UnregisterLocalization();
 
     [SetUp]
     public void SetUp()
@@ -138,6 +147,39 @@ public sealed class SanabiAccountsTest
         Assert.That(handler.Requests, Is.Empty);
     }
 
+    [Test]
+    public async Task LoggingInAgainToAnAccountNotActivatedLogsTheOldTokenOut()
+    {
+        var id = Guid.Empty;
+        SaveAccounts(setup => id = AddAccount(setup, "custom", CustomAuth, -1));
+
+        var bodies = new List<string>();
+        var handler = new SanabiRecordingHttpHandler(async (message, cancel) =>
+        {
+            bodies.Add(await message.Content!.ReadAsStringAsync(cancel));
+            return Json("{}");
+        });
+        var (cfg, logins) = Load(handler);
+        var authApi = new AuthApi(new HttpClient(handler), cfg);
+
+        // Logged in through another server, so that the logout can only have got its URL from the saved ones.
+        var request = new AuthApi.AuthenticateRequest("custom", "pass",
+            new AuthServerInfo(new(["https://other.invalid/"])));
+        var newToken = new LoginToken("new", DateTimeOffset.UtcNow.AddDays(30));
+        var response = new AuthenticateResult(new LoginInfo { UserId = id, Username = "custom", Token = newToken });
+
+        // The view model is only used when the login fails.
+        await LoginViewModel.DoLogin<LoginViewModel>(null!, request, response, logins, authApi);
+        cfg.Close();
+
+        Assert.That(handler.Requests.Select(r => r.Uri.AbsoluteUri),
+            Is.EqualTo(new[] { CustomAuth + "api/auth/logout" }));
+        Assert.That(bodies.Single(), Does.Contain("\"token\"").IgnoreCase);
+        Assert.That(logins.ActiveAccount?.UserId, Is.EqualTo(id));
+        Assert.That(logins.ActiveAccount?.Status, Is.EqualTo(AccountLoginStatus.Available));
+        Assert.That(SavedToken(id), Is.EqualTo(newToken.Token));
+    }
+
     [TestCase("username", """{"username":"user","userId":null,"password":"pass","tfaCode":null}""")]
     [TestCase("userId",
         """{"username":null,"userId":"11111111-2222-3333-4444-555555555555","password":"pass","tfaCode":null}""")]
@@ -206,6 +248,15 @@ public sealed class SanabiAccountsTest
         using var connection = new SqliteConnection(SettingsDb);
         return connection.QuerySingleOrDefault<string>("SELECT Value FROM Config WHERE Key = @key",
             new { key = DataManager.GetAccountCVarIdentifier(SanabiAccountCVars.AuthServers, id) });
+    }
+
+    private static string SavedToken(Guid id)
+    {
+        var cfg = new DataManager();
+        cfg.Load();
+        var token = cfg.Logins.Lookup(id).Value.Token.Token;
+        cfg.Close();
+        return token;
     }
 
     private static long SavedLogins()
