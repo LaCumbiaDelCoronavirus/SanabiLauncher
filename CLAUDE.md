@@ -112,15 +112,20 @@ Never add a code path that falls back to a direct connection when a proxy is dow
 
 ### Footprint
 
-For privacy, the launcher's footprint generally mimics the vanilla launcher's: no new requests, hosts, headers,
-retries, probes, files, tables, pipe names, environment variables or launch arguments. Fewer requests is fine. When
-unsure, compare with `upstream/master` and keep its behaviour. Deliberate fork features, like the retrying downloads
-below, are exceptions; don't extend them to other traffic.
+For privacy, what SS14 infrastructure can see of the launcher should match the vanilla launcher: the official services
+(hub, auth, CDN), other hubs, and game servers, including what the game process exposes to a server. Towards those, no new
+requests, hosts, headers, retries, probes, pipe names, environment variables, launch arguments, or files and tables the
+game process could read. Fewer requests is fine. When unsure, compare with vanilla and keep its behaviour. Deliberate fork
+features, like the retrying downloads below, are exceptions; don't extend them to other traffic.
+
+It doesn't cover hosts that aren't SS14's, like our launcher info and the changelog image: those may be retried.
+
+Use the `footprint` skill ([`.claude/skills/footprint/SKILL.md`](.claude/skills/footprint/SKILL.md)) when changing
+anything an SS14 service or server could notice, and to audit existing code.
 
 Anything given up for this gets a comment at the spot starting `Footprint:`, saying what was given up, what vanilla
 does and what must not change. Find them with `grep -rn "Footprint:" --include="*.cs" .`. Those spanning several files:
-- **No automatic retries** for server status, server info, hub, auth and launcher info requests. A failure stands
-  until the user acts (or, for launcher info, until the next start).
+- **No automatic retries** for server status, server info, hub and auth requests. A failure stands until the user acts.
 - **Expanded server entries reuse fetched details until refresh.** Scrolling or filtering one back into view doesn't
   fetch them again.
 
