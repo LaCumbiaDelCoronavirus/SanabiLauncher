@@ -140,11 +140,10 @@ public sealed class SanabiProxyTest
     [Test]
     public async Task ProbeFailsWhenProxyIsUnreachable()
     {
-        // Grab a free port, then close it, so nothing is listening there.
-        var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
+        // Bound but not listening, so connections are refused and no other test can take the port meanwhile.
+        using var unreachable = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        unreachable.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        var port = ((IPEndPoint)unreachable.LocalEndPoint!).Port;
 
         var error = await SanabiProxyProbe.ProbeEndpointAsync(Endpoint(SanabiProxyProtocol.Socks5, port), requireUdp: false, CancellationToken.None);
 
