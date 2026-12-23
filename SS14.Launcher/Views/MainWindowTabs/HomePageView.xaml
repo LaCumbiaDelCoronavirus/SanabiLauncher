@@ -64,8 +64,13 @@
       <Button DockPanel.Dock="Right"
           Classes="OpenRight"
           Command="{Binding RefreshPressed}"
-          IsEnabled="{Binding !FavoritesEmpty}"
               ToolTip.Tip="{loc:Loc tab-home-refresh}">
+        <Button.IsEnabled>
+          <MultiBinding Converter="{x:Static BoolConverters.And}">
+            <Binding Path="!FavoritesEmpty" />
+            <Binding Path="RefreshEnabled" />
+          </MultiBinding>
+        </Button.IsEnabled>
         <v:IconLabel Icon="{DynamicResource ButtonIcon-refresh}"
             Height="20"
             Width="20"/>
