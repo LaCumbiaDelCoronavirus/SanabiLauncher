@@ -47,6 +47,8 @@ hub-settings-button-save = Save
 
 hub-settings-button-help = ?
 hub-settings-checkbox-enable-default = Enable default hub(s)
+hub-settings-heading-community = Community hubs
+hub-settings-checkbox-enable-community = Enable community hubs (the vanilla launcher never contacts these)
 # 'Example' address shown as a watermark in the custom hub address input box
 hub-settings-address-example = https://example.com/hub/
 

@@ -80,12 +80,11 @@ public sealed class SanabiVanillaParityTest
     private static readonly IReadOnlyDictionary<string, string> AcknowledgedAdditive =
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
-            // Additive, opt-in: community mirror hubs (ConfigConstants.MirrorHubUrls). Only contacted when the
-            // user enables the stock hub (SanabiCVars.EnableStockHub -> HubSettingsViewModel.EnabledDefaultHubs);
-            // not automatic startup traffic.
-            ["hub.simplestation.org"] = "opt-in mirror hub (EnableStockHub)",
-            ["hub.singularity14.co.uk"] = "opt-in mirror hub (EnableStockHub)",
-            ["cdn.spacestationmultiverse.com"] = "opt-in mirror hub (EnableStockHub)",
+            // Additive, opt-in: community hubs (ConfigConstants.CommunityHubUrls). Only contacted when the user turns
+            // them on (SanabiCVars.EnableCommunityHubs, off by default: SanabiBuiltInHubsTest).
+            ["hub.simplestation.org"] = "opt-in community hub (EnableCommunityHubs)",
+            ["hub.singularity14.co.uk"] = "opt-in community hub (EnableCommunityHubs)",
+            ["cdn.spacestationmultiverse.com"] = "opt-in community hub (EnableCommunityHubs)",
 
             // Mutating (auto, startup): launcher-info moved off launcher-data.cdn to a game-infra host so the
             // fetch blends with ordinary game traffic. The vanilla request is reissued by SanabiUpstreamMimicry,
@@ -144,7 +143,7 @@ public sealed class SanabiVanillaParityTest
             Assert.That(hosts, Does.Contain("auth.spacestation14.com"),
                 "the reflective extractor should see UrlFallbackSet hosts");
             Assert.That(hosts, Does.Contain("hub.simplestation.org"),
-                "the reflective extractor should see Uri[] hosts (MirrorHubUrls)");
+                "the reflective extractor should see Uri[] hosts (CommunityHubUrls)");
             Assert.That(hosts.Count, Is.GreaterThan(8), "the fork clearly declares more than a handful of hosts");
         });
     }

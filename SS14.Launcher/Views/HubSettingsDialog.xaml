@@ -114,6 +114,20 @@
                   Margin="4"
                   IsChecked="{Binding EnableStockHub}"
                   Content="{loc:Loc hub-settings-checkbox-enable-default}"/>
+        <TextBlock Text="{loc:Loc hub-settings-heading-community}"
+                   Classes="NanoHeadingSmall"/>
+        <ItemsControl ItemsSource="{Binding CommunityHubs}"
+                      Classes="Spaced">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate>
+              <TextBox Text="{Binding}"
+                       IsEnabled="False"/>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <CheckBox Margin="4"
+                  IsChecked="{Binding EnableCommunityHubs}"
+                  Content="{loc:Loc hub-settings-checkbox-enable-community}"/>
         <TextBlock DockPanel.Dock="Left"
                    Text="{loc:Loc hub-settings-heading-custom}"
                    Classes="NanoHeadingSmall"/>

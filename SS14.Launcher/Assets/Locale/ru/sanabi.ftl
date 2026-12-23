@@ -71,6 +71,10 @@ hub-settings-button-help = ?
 # Strings for the "hub settings" dialog window.
 hub-settings-checkbox-enable-default = Включить хаб(ы) по умолчанию
 # Strings for the "hub settings" dialog window.
+hub-settings-heading-community = Хабы сообщества
+# Strings for the "hub settings" dialog window.
+hub-settings-checkbox-enable-community = Включить хабы сообщества (обычный лаунчер к ним никогда не обращается)
+# Strings for the "hub settings" dialog window.
 # 'Example' address shown as a watermark in the custom hub address input box
 hub-settings-address-example = https://example.com/hub/
 # Strings for the "register" view on login

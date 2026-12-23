@@ -7,6 +7,7 @@ using DynamicData;
 using Sanabi.Framework.Data;
 using Splat;
 using SS14.Launcher.Models.Data;
+using SS14.Launcher.Models.ServerStatus;
 using SS14.Launcher.Utility;
 
 namespace SS14.Launcher.ViewModels;
@@ -16,23 +17,26 @@ public class HubSettingsViewModel : ViewModelBase
     private static readonly DataManager _dataManager = Locator.Current.GetRequiredService<DataManager>();
 
     public bool EnableStockHub { get; set; }
-
-    private static readonly Uri[] _defaultHubsStatic = ConfigConstants.MirrorHubUrls;
+    public bool EnableCommunityHubs { get; set; }
 
     // Binding; do not rename/remove/change signature
-    public static Uri[] DefaultHubs => _defaultHubsStatic;
+    public static Uri[] DefaultHubs => ConfigConstants.OfficialHubUrls;
+
+    // Binding; do not rename/remove/change signature
+    public static Uri[] CommunityHubs => ConfigConstants.CommunityHubUrls;
 
     /// <summary>
     ///     List of default hub addresses, accounting for
     ///         whether hubs are enabled.
     /// </summary>
-    public static Uri[] EnabledDefaultHubs => _dataManager.GetCVar(SanabiCVars.EnableStockHub) ? _defaultHubsStatic : [];
+    public static Uri[] EnabledDefaultHubs => SanabiBuiltInHubs.GetEnabled(_dataManager);
 
     public ObservableCollection<HubViewModel> HubList { get; set; } = new();
 
     public HubSettingsViewModel()
     {
         EnableStockHub = _dataManager.GetCVar(SanabiCVars.EnableStockHub);
+        EnableCommunityHubs = _dataManager.GetCVar(SanabiCVars.EnableCommunityHubs);
     }
 
     public void Save()
@@ -55,6 +59,7 @@ public class HubSettingsViewModel : ViewModelBase
         _dataManager.SetHubs(hubs);
 
         _dataManager.SetCVar(SanabiCVars.EnableStockHub, EnableStockHub);
+        _dataManager.SetCVar(SanabiCVars.EnableCommunityHubs, EnableCommunityHubs);
         _dataManager.CommitConfig();
     }
 

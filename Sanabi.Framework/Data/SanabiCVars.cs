@@ -81,6 +81,11 @@ public static partial class SanabiCVars
     public static readonly CVarDef<bool> EnableStockHub = CVarDef.Create("EnableStockHub", true);
 
     /// <summary>
+    ///     Ask the third-party hubs that come with the launcher for servers too? The vanilla launcher never contacts them.
+    /// </summary>
+    public static readonly CVarDef<bool> EnableCommunityHubs = CVarDef.Create("EnableCommunityHubs", false);
+
+    /// <summary>
     ///     Scrub network/identity details (server + hub addresses, resolved hosts, the launcher fingerprint, login
     ///         identifiers) out of the persistent launcher log on disk — the file a user is most likely to hand to
     ///         someone for support. The user's home directory is always collapsed to <c>~</c> regardless of this

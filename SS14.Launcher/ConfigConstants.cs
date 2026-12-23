@@ -42,15 +42,18 @@ public static class ConfigConstants
     public static readonly UrlFallbackSet[] DefaultHubUrls = [new(["https://hub.spacestation14.com/", "https://hub.fallback.spacestation14.com/"], StatsHubInfra)];
 
     /// <summary>
-    ///     Mirror wizden hub URL(s).
+    ///     The official hub, as asked for the server list.
     /// </summary>
-    // insanity
-    public static readonly Uri[] MirrorHubUrls =
+    public static readonly Uri[] OfficialHubUrls = [new("https://hub.spacestation14.com/")];
+
+    /// <summary>
+    ///     Third-party hubs. Off by default, see <see cref="Models.ServerStatus.SanabiBuiltInHubs"/>.
+    /// </summary>
+    public static readonly Uri[] CommunityHubUrls =
     [
         new("https://hub.simplestation.org/"),
         new("https://hub.singularity14.co.uk/"),
         new("https://cdn.spacestationmultiverse.com/hub/"),
-        new("https://hub.spacestation14.com/"),
     ];
 
     public const string DiscordUrl = "https://discord.gg/JgRv8UxC7w/";
