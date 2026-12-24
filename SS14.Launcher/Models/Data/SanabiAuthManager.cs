@@ -122,6 +122,15 @@ public static class SanabiAuthManager
         => EnsureAuthStringEndsInPath(Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.AbsoluteUri : url);
 
     /// <summary>
+    ///     Whether this is the official auth server, by either of its hosts.
+    /// </summary>
+    public static bool IsOfficialAuthUrl(string url)
+    {
+        var normalized = NormalizeAuthUrl(url.Trim());
+        return ConfigConstants.AuthUrl.Urls.Any(official => NormalizeAuthUrl(official) == normalized);
+    }
+
+    /// <summary>
     ///     Makes the info for a URL the user typed. Fails unless it is an absolute HTTP(S) URL without the
     ///         characters that separate the stored auth server list. The official server comes with its fallback host,
     ///         as in vanilla.

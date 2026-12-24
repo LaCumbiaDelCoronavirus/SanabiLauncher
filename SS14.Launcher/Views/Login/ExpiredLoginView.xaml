@@ -34,8 +34,19 @@
 
     <DockPanel DockPanel.Dock="Top" LastChildFill="False" MaxWidth="300">
       <Button DockPanel.Dock="Left" HorizontalAlignment="Center"
-              Content="{loc:Loc login-expired-button-forgot-password}" Command="{Binding ForgotPasswordPressed}" IsEnabled="{Binding !Busy}" />
+              Content="{loc:Loc login-expired-button-forgot-password}" Command="{Binding ForgotPasswordPressed}">
+        <Button.IsEnabled>
+          <MultiBinding Converter="{x:Static BoolConverters.And}">
+            <Binding Path="!Busy" />
+            <Binding Path="CanResetPassword" />
+          </MultiBinding>
+        </Button.IsEnabled>
+      </Button>
     </DockPanel>
+
+    <TextBlock DockPanel.Dock="Top" MaxWidth="300" Margin="0, 4, 0, 0" TextWrapping="Wrap"
+               Foreground="{DynamicResource ThemeSubTextBrush}"
+               Text="{loc:Loc login-forgot-custom-server}" IsVisible="{Binding !CanResetPassword}" />
   </DockPanel>
 
 </UserControl>

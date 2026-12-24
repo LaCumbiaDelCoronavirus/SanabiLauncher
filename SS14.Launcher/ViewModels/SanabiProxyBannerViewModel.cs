@@ -1,4 +1,6 @@
+using System;
 using ReactiveUI;
+using ReactiveUI.Fody.Helpers;
 using Splat;
 using SS14.Launcher.Localization;
 using SS14.Launcher.Models.SanabiProxy;
@@ -14,6 +16,7 @@ public sealed class SanabiProxyBannerViewModel : ViewModelBase
     private readonly MainWindowViewModel _mainWindow;
     private readonly SanabiProxyManager _proxyManager;
     private readonly LocalizationManager _loc;
+    private MainWindowLoginViewModel? _login;
 
     public SanabiProxyBannerViewModel(MainWindowViewModel mainWindow)
     {
@@ -23,54 +26,32 @@ public sealed class SanabiProxyBannerViewModel : ViewModelBase
 
         _proxyManager.Changed += Refresh;
         _loc.LanguageSwitched += Refresh;
+        Refresh();
     }
 
-    public bool IsVisible => _proxyManager.IsProxyActive;
-    public bool IsWorking => _proxyManager.State == SanabiProxyState.Working;
-    public bool IsChecking => _proxyManager.State == SanabiProxyState.Checking;
-    public bool IsFailed => _proxyManager.State == SanabiProxyState.Failed;
+    [Reactive] public SanabiProxyBannerContent Content { get; private set; } = null!;
 
-    public string ProfileName => _proxyManager.ActiveProfile is { } profile
-        ? _loc.GetString("proxy-banner-profile", ("name", profile.Name))
-        : string.Empty;
-
-    public string Details
+    /// <summary>
+    ///     While the login menu shows a screen that logs in to a stored account, the banner is about that account.
+    /// </summary>
+    public void FollowLoginScreen(MainWindowLoginViewModel login)
     {
-        get
-        {
-            if (_proxyManager.ActiveProfile is not { } profile)
-                return string.Empty;
-
-            var direct = _loc.GetString("proxy-banner-direct");
-            return _loc.GetString("proxy-banner-details",
-                ("launcher", profile.Launcher?.DisplayString ?? direct),
-                ("game", profile.Game?.DisplayString ?? direct));
-        }
+        _login = login;
+        _mainWindow.WhenAnyValue(x => x.ShowLoginMenu).Subscribe(_ => Refresh());
+        login.WhenAnyValue(x => x.Screen).Subscribe(_ => Refresh());
     }
-
-    public string StatusText => _loc.GetString(_proxyManager.State switch
-    {
-        SanabiProxyState.Working => "proxy-banner-status-working",
-        SanabiProxyState.Failed => "proxy-banner-status-failed",
-        _ => "proxy-banner-status-checking",
-    });
-
-    public string ToolTip => _proxyManager.State == SanabiProxyState.Failed && _proxyManager.LastError is { } error
-        ? $"{error}\n\n{_loc.GetString("proxy-banner-tooltip")}"
-        : _loc.GetString("proxy-banner-tooltip");
 
     // Binding; do not rename/remove/change signature
     public void OpenProxyTab() => _mainWindow.SelectTabProxy();
 
     private void Refresh()
     {
-        this.RaisePropertyChanged(nameof(IsVisible));
-        this.RaisePropertyChanged(nameof(IsWorking));
-        this.RaisePropertyChanged(nameof(IsChecking));
-        this.RaisePropertyChanged(nameof(IsFailed));
-        this.RaisePropertyChanged(nameof(ProfileName));
-        this.RaisePropertyChanged(nameof(Details));
-        this.RaisePropertyChanged(nameof(StatusText));
-        this.RaisePropertyChanged(nameof(ToolTip));
+        var subject = SanabiProxyBannerSubject.Decide(
+            _mainWindow.ShowLoginMenu,
+            _login?.Screen.LoginAccountId,
+            _proxyManager.ActiveProfile,
+            _proxyManager.FindAccountProfile);
+
+        Content = SanabiProxyBannerContent.Create(subject, _proxyManager.State, _proxyManager.LastError, _loc);
     }
 }

@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using ReactiveUI.Fody.Helpers;
 using SS14.Launcher.Api;
@@ -34,6 +35,8 @@ public class ExpiredLoginViewModel : BaseLoginViewModel
     [Reactive] public string EditingPassword { get; set; } = "";
     [Reactive] public string EditingPrimaryAuthServer { get; set; } = SanabiAuthManager.DefaultEnterableAuthUrl;
     public LoggedInAccount Account { get; }
+    public override Guid? LoginAccountId => Account.UserId;
+    public override bool CanResetPassword => SanabiAuthManager.IsOfficialAuthUrl(EditingPrimaryAuthServer);
 
     public async void OnLogInButtonPressed()
     {

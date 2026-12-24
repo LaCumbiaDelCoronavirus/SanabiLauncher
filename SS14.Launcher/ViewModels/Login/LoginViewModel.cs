@@ -2,6 +2,8 @@ using System;
 using System.Threading.Tasks;
 using ReactiveUI;
 using ReactiveUI.Fody.Helpers;
+using Sanabi.Framework.Data;
+using Sanabi.Framework.Proxy;
 using SS14.Launcher.Api;
 using SS14.Launcher.Localization;
 using SS14.Launcher.Models.Data;
@@ -24,6 +26,16 @@ public class LoginViewModel : BaseLoginViewModel
     [Reactive] public bool IsInputValid { get; private set; }
     [Reactive] public bool IsPasswordVisible { get; set; }
 
+    /// <summary>
+    ///     Accounts are stored by username, so a login by email can't be matched to one and uses the proxy profile and
+    ///         fingerprint in use. Shown only when that could differ from the account's own.
+    /// </summary>
+    public bool ShowEmailHint =>
+        EditingUsername.Contains('@') &&
+        _loginMgr.Logins.Count > 0 &&
+        (_dataManager.GetCVar(SanabiCVars.PassSpoofedFingerprint) ||
+         SanabiProxyProfilesCVar.Parse(_dataManager.GetCVar(SanabiCVars.ProxyProfiles)).Count > 0);
+
     public LoginViewModel(MainWindowLoginViewModel parentVm, AuthApi authApi,
         LoginManager loginMgr, DataManager dataManager) : base(parentVm)
     {
@@ -34,6 +46,9 @@ public class LoginViewModel : BaseLoginViewModel
 
         this.WhenAnyValue(x => x.EditingUsername, x => x.EditingPassword)
             .Subscribe(s => { IsInputValid = !string.IsNullOrEmpty(s.Item1) && !string.IsNullOrEmpty(s.Item2); });
+
+        this.WhenAnyValue(x => x.EditingUsername)
+            .Subscribe(_ => this.RaisePropertyChanged(nameof(ShowEmailHint)));
     }
 
     public async void OnLogInButtonPressed()

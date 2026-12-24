@@ -183,7 +183,7 @@ tab-proxy-editor-heading = Edit profile
 tab-proxy-name = Profile name
 tab-proxy-launcher-heading = Launcher proxy
 tab-proxy-launcher-enable = Send launcher traffic through a proxy
-tab-proxy-launcher-desc = Everything the launcher itself sends: hub and server lists, server info, logins, game downloads. Supports HTTP, HTTPS, SOCKS4, SOCKS4a and SOCKS5. Server pings are permanently disabled because pre-connect probes from the launcher are a detection vector.
+tab-proxy-launcher-desc = Everything the launcher itself sends: hub and server lists, server info, logins, game downloads. Supports HTTP, HTTPS, SOCKS4a and SOCKS5. Server pings are permanently disabled because pre-connect probes from the launcher are a detection vector.
 tab-proxy-game-heading = Game proxy
 tab-proxy-game-enable = Send game traffic through a proxy
 tab-proxy-game-desc = The game's UDP connection to the server, plus its own web requests (such as the auth server check while joining). Must be SOCKS5, the only common proxy protocol that carries UDP. Without a game proxy the game connects directly, even if the launcher is proxied.
@@ -193,7 +193,7 @@ tab-proxy-host = Host
 tab-proxy-port = Port
 tab-proxy-username = Username (optional)
 tab-proxy-password = Password (optional)
-tab-proxy-socks4-password-note = SOCKS4/4a have no passwords; only the username is sent, as the user ID. Plain SOCKS4 cannot carry hostnames without a local DNS leak, so hostnames are refused; use SOCKS4a or SOCKS5.
+tab-proxy-socks4-password-note = SOCKS4a has no passwords; only the username is sent, as the user ID. Plain SOCKS4 doesn't work for the launcher, as it would look up host names outside the proxy; use SOCKS4a or SOCKS5.
 tab-proxy-copy-launcher = Copy from launcher proxy
 tab-proxy-credentials-note = Proxy usernames and passwords are stored unencrypted in the launcher's settings.
 tab-proxy-save = Save
@@ -210,10 +210,13 @@ tab-proxy-error-credentials-too-long = { $which } proxy: the username and passwo
 ## Strings for the proxy banner shown above the header while a proxy profile is in use
 
 proxy-banner-profile = Proxy: { $name }
+proxy-banner-login-profile = Proxy for this login: { $name }
+proxy-banner-login-direct = This login uses no proxy
 proxy-banner-details = Launcher: { $launcher }   ·   Game: { $game }
 proxy-banner-direct = direct
 proxy-banner-status-working = working
 proxy-banner-status-checking = checking…
+proxy-banner-status-login = checked when you log in
 proxy-banner-status-failed = NOT WORKING, all connections blocked
 proxy-banner-tooltip = Click to manage proxy profiles.
 
@@ -277,3 +280,6 @@ tab-home-open-file-error-title = Could not open the file
 tab-home-open-file-error-not-logged-in = Log in to run a replay or content bundle.
 tab-home-open-file-error-connecting = Finish or cancel the current connection before opening a file.
 tab-home-open-file-error-not-zip = This is not a replay or content bundle. Choose a .zip file.
+
+login-login-email-hint = If you've already added this account, log in with its username instead, so its own proxy and fingerprint are used.
+login-forgot-custom-server = This account's auth server isn't the official one. Reset the password on that server's website.

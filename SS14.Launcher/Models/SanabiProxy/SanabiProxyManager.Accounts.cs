@@ -36,6 +36,15 @@ public sealed partial class SanabiProxyManager
         return CreateRoute(profile.Launcher, fingerprint);
     }
 
+    /// <summary>
+    ///     The profile with proxies that requests of <paramref name="userId"/> go through, or null for none. Only reads:
+    ///         nothing is checked, and settings that aren't loaded count as none.
+    /// </summary>
+    public SanabiProxyProfile? FindAccountProfile(Guid userId)
+        => FindProfile(_cfg.GetAccountCVarOrDefault(SanabiAccountCVars.ProxyProfile, userId)) is { HasAnyProxy: true } profile
+            ? profile
+            : null;
+
     private static SanabiLauncherRoute CreateRoute(SanabiProxyEndpoint? proxy, string? fingerprint)
         => new(proxy) { Identity = new SanabiRouteIdentity(fingerprint) };
 

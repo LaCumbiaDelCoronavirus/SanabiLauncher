@@ -8,7 +8,7 @@
              d:DesignWidth="800"
              d:DesignHeight="40"
              x:Class="SS14.Launcher.Views.SanabiProxyBannerView"
-             IsVisible="{Binding IsVisible}">
+             IsVisible="{Binding Content.IsVisible}">
   <Design.DataContext>
     <vm:SanabiProxyBannerViewModel/>
   </Design.DataContext>
@@ -65,37 +65,37 @@
 
   <!-- A button, so clicking the banner opens the Proxy tab. -->
   <Button Classes="ProxyBanner"
-          Classes.Working="{Binding IsWorking}"
-          Classes.Checking="{Binding IsChecking}"
-          Classes.Failed="{Binding IsFailed}"
-          ToolTip.Tip="{Binding ToolTip}"
+          Classes.Working="{Binding Content.IsWorking}"
+          Classes.Checking="{Binding Content.IsChecking}"
+          Classes.Failed="{Binding Content.IsFailed}"
+          ToolTip.Tip="{Binding Content.ToolTip}"
           Command="{Binding OpenProxyTab}">
     <Grid ColumnDefinitions="Auto, Auto, *, Auto">
       <Ellipse Grid.Column="0"
                Classes="StatusDot"
-               Classes.Working="{Binding IsWorking}"
-               Classes.Checking="{Binding IsChecking}"
-               Classes.Failed="{Binding IsFailed}"
+               Classes.Working="{Binding Content.IsWorking}"
+               Classes.Checking="{Binding Content.IsChecking}"
+               Classes.Failed="{Binding Content.IsFailed}"
                Width="9"
                Height="9"
                VerticalAlignment="Center"
                Margin="0,0,8,0"/>
 
       <TextBlock Grid.Column="1"
-                 Text="{Binding ProfileName}"
+                 Text="{Binding Content.ProfileName}"
                  FontWeight="Bold"
                  VerticalAlignment="Center"
                  Margin="0,0,12,0"/>
 
       <!-- Gives way first when the window is narrow, so the status always stays readable. -->
       <TextBlock Grid.Column="2"
-                 Text="{Binding Details}"
+                 Text="{Binding Content.Details}"
                  Foreground="{DynamicResource ThemeSubTextBrush}"
                  VerticalAlignment="Center"
                  TextTrimming="CharacterEllipsis"/>
 
       <TextBlock Grid.Column="3"
-                 Text="{Binding StatusText}"
+                 Text="{Binding Content.StatusText}"
                  FontWeight="Bold"
                  VerticalAlignment="Center"
                  Margin="12,0,0,0"/>

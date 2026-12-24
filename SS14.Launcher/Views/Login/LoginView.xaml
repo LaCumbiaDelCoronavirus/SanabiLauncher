@@ -18,6 +18,10 @@
              Watermark="{loc:Loc login-login-username-watermark}"
              Text="{Binding EditingUsername, Mode=TwoWay}" IsEnabled="{Binding !Busy}" />
 
+    <TextBlock DockPanel.Dock="Top" MaxWidth="300" Margin="0, 4, 0, 0" TextWrapping="Wrap"
+               Foreground="{DynamicResource ThemeSubTextBrush}"
+               Text="{loc:Loc login-login-email-hint}" IsVisible="{Binding ShowEmailHint}" />
+
     <TextBox DockPanel.Dock="Top" Name="PasswordBox" MaxWidth="300" Margin="0, 4, 0, 0"
              Watermark="{loc:Loc login-login-password-watermark}"
              Text="{Binding EditingPassword, Mode=TwoWay}" RevealPassword="{Binding IsPasswordVisible}"

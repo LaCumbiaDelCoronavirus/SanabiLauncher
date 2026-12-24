@@ -84,6 +84,7 @@ public sealed class MainWindowViewModel : ViewModelBase, IErrorOverlayOwner
 
         AccountDropDown = new AccountDropDownViewModel(this);
         LoginViewModel = new MainWindowLoginViewModel(this);
+        ProxyBanner.FollowLoginScreen(LoginViewModel);
 
         _loginMgr.AfterActiveAccountUpdate += (_) =>
         {

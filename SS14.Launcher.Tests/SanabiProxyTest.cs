@@ -458,6 +458,7 @@ public sealed class SanabiProxyTest
                 : ValueTask.FromResult(new SanabiLauncherRoute(LauncherProxy));
 
         public void ReportPossibleFailure(SanabiLauncherRoute route) => Failures.Add(route);
+        public void ReportLoginRejected(SanabiLauncherRoute route, string reason) => Assert.Fail(reason);
     }
 
     private sealed class CountingHandler : HttpMessageHandler
