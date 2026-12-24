@@ -74,14 +74,16 @@ public class App : Application
         }
     }
 
-    private void OnStartup(object? s, ControlledApplicationLifetimeStartupEventArgs e)
+    private void OnStartup(object? s, ControlledApplicationLifetimeStartupEventArgs e) => OpenMainWindow();
+
+    internal static MainWindow OpenMainWindow()
     {
         var loc = Locator.Current.GetRequiredService<LocalizationManager>();
         var msgr = Locator.Current.GetRequiredService<LauncherMessaging>();
         var contentManager = Locator.Current.GetRequiredService<ContentManager>();
 
         loc.Initialize();
-        contentManager.Initialize();
+        _ = contentManager.EnsureInitializedAsync();
 
         MainWindowViewModel = new MainWindowViewModel();
         MainWindowViewModel.InitialiseModel();
@@ -105,6 +107,7 @@ public class App : Application
         msgr.StartServerTask(lc);
 
         window.Show();
+        return window;
     }
 
     private void OnExit(object? sender, ControlledApplicationLifetimeExitEventArgs e)

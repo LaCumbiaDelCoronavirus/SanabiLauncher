@@ -142,7 +142,6 @@ main-window-out-of-date-warning-desc = Вышла новая версия лау
 # Strings for the general main window layout of the launcher
 main-window-out-of-date-dismiss = Да ну нахуй
 # Strings for the general main window layout of the launcher
-main-window-busy-endpoint-init = Инициализация конечных точек
 # Strings for the general main window layout of the launcher
 main-window-login-proceed-logged-out = Продолжить без входа и опросить хаб
 # Strings for entries in the server list (including home page)

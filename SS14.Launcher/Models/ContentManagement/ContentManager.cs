@@ -16,13 +16,44 @@ namespace SS14.Launcher.Models.ContentManagement;
 
 public sealed class ContentManager
 {
+    private readonly object _initializeLock = new();
+    private Task? _initialization;
+
+    /// <summary>
+    /// Runs <see cref="Initialize"/> in the background, so that opening a big database on a slow disk doesn't keep the
+    /// window from showing. Await it before using the database. If it failed, calling this again tries again.
+    /// </summary>
+    public Task EnsureInitializedAsync()
+    {
+        lock (_initializeLock)
+        {
+            if (_initialization is null or { IsFaulted: true })
+                _initialization = Task.Run(InitializeAndLogFailure);
+
+            return _initialization;
+        }
+    }
+
+    private void InitializeAndLogFailure()
+    {
+        try
+        {
+            Initialize();
+        }
+        catch (Exception e)
+        {
+            Log.Error(e, "Unable to initialize the content DB");
+            throw;
+        }
+    }
+
     public void Initialize()
     {
-        using var con = GetSqliteConnection();
+        using var con = OpenConnection();
 
         // I tried to set this from inside the migrations but didn't work, rip.
         // Anyways: enabling WAL mode here so that downloading new files doesn't lock up if your game is running.
-        con.Execute("PRAGMA journal_mode=WAL");
+        con.RunPlain("PRAGMA journal_mode=WAL");
 
         Log.Debug("Migrating content database...");
 
@@ -43,8 +74,11 @@ public sealed class ContentManager
     /// </remarks>
     public Task<SanabiContentClearResult> ClearAll()
     {
-        return Task.Run(() =>
+        return Task.Run(async () =>
         {
+            // Whether it worked doesn't matter: clearing is also how a broken database gets fixed.
+            await EnsureInitializedAsync().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+
             try
             {
                 return DeleteAllContent();
@@ -157,6 +191,12 @@ public sealed class ContentManager
     }
 
     public static SqliteConnection GetSqliteConnection()
+    {
+        SanabiDapperSetup.Ensure();
+        return OpenConnection();
+    }
+
+    private static SqliteConnection OpenConnection()
     {
         var con = new SqliteConnection(GetContentDbConnectionString());
         con.Open();

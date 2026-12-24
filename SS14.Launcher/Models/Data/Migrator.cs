@@ -14,20 +14,23 @@ namespace SS14.Launcher.Models.Data;
 /// </summary>
 public static class Migrator
 {
+    // Listed because looking through every type in the assembly delays startup. A test checks that none is missing.
+    internal static readonly Type[] CodeScripts = [typeof(Migrations.Script0002_ContentDB)];
+
     internal static bool Migrate(SqliteConnection connection, string prefix)
     {
         Log.Debug("Migrating with prefix {Prefix}", prefix);
 
         using var transaction = connection.BeginTransaction();
 
-        connection.Execute(@"
+        connection.RunPlain(@"
         CREATE TABLE IF NOT EXISTS SchemaVersions(
             SchemaVersionID INTEGER PRIMARY KEY,
             ScriptName TEXT NOT NULL,
             Applied DATETIME NOT NULL
         );");
 
-        var appliedScripts = connection.Query<string>("SELECT ScriptName FROM main.SchemaVersions");
+        var appliedScripts = connection.ReadAll("SELECT ScriptName FROM main.SchemaVersions", row => row.GetString(0));
 
         // ReSharper disable once InvokeAsExtensionMethod
         var scriptsToApply = Enumerable.Concat(
@@ -43,6 +46,8 @@ public static class Migrator
 
             try
             {
+                SanabiDapperSetup.Ensure();
+
                 var code = script.Up(connection);
 
                 connection.Execute(code);
@@ -69,12 +74,9 @@ public static class Migrator
 
     private static IEnumerable<(string name, IMigrationScript)> MigrationCodeScriptList(string prefix)
     {
-        foreach (var type in Assembly.GetExecutingAssembly().GetTypes())
+        foreach (var type in CodeScripts)
         {
-            if (type.Namespace != prefix || !type.Name.StartsWith("Script"))
-                continue;
-
-            if (!type.IsAssignableTo(typeof(IMigrationScript)))
+            if (type.Namespace != prefix)
                 continue;
 
             var name = type.Name["Script".Length..];
@@ -95,9 +97,7 @@ public static class Migrator
 
             var name = resourceName[(index + "Script".Length)..^4];
 
-            using var reader = new StreamReader(assembly.GetManifestResourceStream(resourceName)!);
-            var scriptContents = reader.ReadToEnd();
-            yield return (name, new FileMigrationScript(scriptContents));
+            yield return (name, new FileMigrationScript(assembly, resourceName));
         }
     }
 
@@ -108,10 +108,20 @@ public static class Migrator
 
     private sealed class FileMigrationScript : IMigrationScript
     {
-        private readonly string _code;
+        private readonly Assembly _assembly;
+        private readonly string _resourceName;
 
-        public FileMigrationScript(string code) => _code = code;
+        public FileMigrationScript(Assembly assembly, string resourceName)
+        {
+            _assembly = assembly;
+            _resourceName = resourceName;
+        }
 
-        public string Up(SqliteConnection connection) => _code;
+        public string Up(SqliteConnection connection)
+        {
+            // Only read if it has to be applied, which is almost never.
+            using var reader = new StreamReader(_assembly.GetManifestResourceStream(_resourceName)!);
+            return reader.ReadToEnd();
+        }
     }
 }

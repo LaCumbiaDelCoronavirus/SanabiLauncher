@@ -56,7 +56,7 @@ public class TimerTextCell : TemplatedControl
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         _attached = true;
-        StartTimer();
+        UpdateText();
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
@@ -74,9 +74,22 @@ public class TimerTextCell : TemplatedControl
         // and we’re on the visual tree.
         if (_attached && Value is { } dt)
         {
-            var ts = DateTime.UtcNow.Subtract(dt);
-            _timer = DispatcherTimer.RunOnce(UpdateText, TimeSpan.FromSeconds((ts.Seconds >= 0 ? ts.Seconds : 60)));
+            _timer = DispatcherTimer.RunOnce(UpdateText, GetTimeUntilNextMinute(dt, DateTime.UtcNow));
         }
+    }
+
+    /// <returns>
+    ///     How long until another full minute has passed since <paramref name="start"/>. Never zero, as the timer would then
+    ///         keep the UI thread busy.
+    /// </returns>
+    internal static TimeSpan GetTimeUntilNextMinute(DateTime start, DateTime now)
+    {
+        // Negative for a start in the future.
+        var intoMinute = (now - start).Ticks % TimeSpan.TicksPerMinute;
+        if (intoMinute < 0)
+            intoMinute += TimeSpan.TicksPerMinute;
+
+        return TimeSpan.FromTicks(TimeSpan.TicksPerMinute - intoMinute) + TimeSpan.FromMilliseconds(20);
     }
 
     private void UpdateText()
@@ -88,6 +101,9 @@ public class TimerTextCell : TemplatedControl
     private string GetTimeStringSince(DateTime dateTime)
     {
         var ts = DateTime.UtcNow.Subtract(dateTime);
+        if (ts < TimeSpan.Zero) // The server's clock is ahead of ours.
+            ts = TimeSpan.Zero;
+
         return _loc.GetString("server-entry-round-time", ("hours", Math.Floor(ts.TotalHours)),
             ("mins", ts.Minutes.ToString().PadLeft(2, '0')));
     }

@@ -151,6 +151,21 @@ directly: `HttpClient` has no timeout once the headers are in, so a dropped VPN 
 Measure changes with `dotnet run -c Release --project SS14.Launcher.DownloadBenchmark -- [ss14:// address] [--runs N]
 [--seconds N]`. It downloads a real server the pre-`SanabiDownload` way and the current way, in a temporary data directory.
 
+### Opening fast
+
+Opening the launcher and using it on a slow computer or connection is treated as a feature. What keeps it fast:
+- `publish.py` precompiles the launcher (ReadyToRun). **Launcher only**: the loader's files are visible to the game.
+  `MSBuild/Sanabi.ReadyToRun.targets` makes that cover generics across assemblies too. The launcher's files only work as a
+  set because of it: never replace a single DLL of a release.
+- `Program` loads settings and services on another thread while Avalonia connects to the windowing system. Nothing in
+  `LoadConfig`/`RegisterServices` may need the UI thread, and the selected account is still restored before any request.
+- Startup reads settings with `SanabiSqliteReader`; Dapper generates code at runtime, so call `SanabiDapperSetup.Ensure()`
+  where it's first used instead. `content.db` opens in the background: await `ContentManager.EnsureInitializedAsync()`.
+- The window never waits for a request. `ServerListCache` shows hubs as they answer, but strictly in priority order.
+- UI that is rarely shown goes into a `SanabiDeferred`. The Servers tab only has rows for what's in view (`SanabiServerRows`).
+  Favorites deliberately don't: an open one must keep asking for `/info` after a refresh, as in vanilla.
+- Only `App` creates a `MainWindowViewModel`. A second one doubles the requests every favorite gets.
+
 ### The patch-entry model
 
 Fork features are static methods tagged `[PatchEntry(PatchRunLevel.Engine | Content)]`
@@ -231,6 +246,16 @@ the obvious one — don't rely on remembering to sabotage it by hand. Add a perm
 that disables the feature and asserts the symptom comes back, so the red path runs on every CI run alongside
 the green one. If the negative control ever passes-by-doing-nothing, the whole suite around that feature is
 suspect.
+
+**UI tests** are in `SS14.Launcher.UiTests`, which opens the real window without a display (`SanabiUiTestApp.Start`) and
+answers its requests itself. They are apart from `SS14.Launcher.Tests` because some tests there need there to be no
+Avalonia application. The benchmark in there only runs when asked for:
+```sh
+dotnet test SS14.Launcher.UiTests -c Release --filter FullyQualifiedName~SanabiUiBenchmark --logger "console;verbosity=detailed"
+```
+This machine is probably faster than most users'. To simulate a slow one, build first, then put this in front of the command and
+add `--no-build`: `systemd-run --user --scope -p CPUQuota=40% -p CPUQuotaPeriodSec=10ms taskset -c 2,3`. For a slow
+network, run in `unshare -Urn` with `tc qdisc add dev lo root netem delay 300ms loss 2% rate 1mbit` and a local server.
 
 **In-repo example.** The stealth harness (`SS14.Launcher.StealthProbe`) runs the game engine's real
 assembly-detection vectors against Sanabi and exits non-zero if any of them finds it.

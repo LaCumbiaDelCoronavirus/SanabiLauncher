@@ -30,3 +30,5 @@ jobs:
       run: dotnet build --configuration Release --no-restore
     - name: SS14.Launcher.Tests
       run: dotnet test SS14.Launcher.Tests/SS14.Launcher.Tests.csproj -v n
+    - name: SS14.Launcher.UiTests
+      run: dotnet test SS14.Launcher.UiTests/SS14.Launcher.UiTests.csproj -v n

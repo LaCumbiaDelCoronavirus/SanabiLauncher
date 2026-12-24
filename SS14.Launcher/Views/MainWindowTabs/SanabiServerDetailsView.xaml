@@ -1,0 +1,104 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mainWindowTabs="clr-namespace:SS14.Launcher.ViewModels.MainWindowTabs"
+             xmlns:models="clr-namespace:SS14.Launcher.Models"
+             xmlns:views="clr-namespace:SS14.Launcher.Views"
+             xmlns:loc="clr-namespace:SS14.Launcher.Localization"
+             x:DataType="mainWindowTabs:ServerEntryViewModel"
+             x:CompileBindings="True"
+             x:Class="SS14.Launcher.Views.MainWindowTabs.SanabiServerDetailsView">
+  <UserControl.Styles>
+    <Style Selector="Button.FavoriteButton > views|IconLabel">
+      <Setter Property="Icon"
+              Value="{DynamicResource 'ButtonIcon-star-outline'}"/>
+    </Style>
+    <Style Selector="Button.FavoriteButton.IsFavorite > views|IconLabel">
+      <Setter Property="Icon"
+              Value="{DynamicResource 'ButtonIcon-star'}"/>
+    </Style>
+  </UserControl.Styles>
+
+  <DockPanel Margin="4">
+    <SelectableTextBlock DockPanel.Dock="Top"
+                         Name="Description"
+                         Margin="4,0,4,4"
+                         Text="{Binding Description}"
+                         TextWrapping="Wrap"/>
+
+    <SelectableTextBlock DockPanel.Dock="Top"
+                         Margin="4,0,0,0"
+                         TextWrapping="Wrap"
+                         Foreground="{DynamicResource ThemeSubTextBrush}"
+                         Text="{Binding FetchedFrom}"
+                         IsVisible="{Binding ShowFetchedFrom}"/>
+
+    <SelectableTextBlock DockPanel.Dock="Top"
+                         Margin="4,0,0,0"
+                         TextWrapping="Wrap"
+                         Foreground="{DynamicResource ThemeSubTextBrush}"
+                         Text="{Binding MapName}"/>
+
+    <SelectableTextBlock DockPanel.Dock="Top"
+                         Margin="4,0,4,4"
+                         TextWrapping="Wrap"
+                         Foreground="{DynamicResource ThemeSubTextBrush}"
+                         Text="{Binding DisplayedPreset}"/>
+
+    <SelectableTextBlock DockPanel.Dock="Top"
+                         Margin="4,0,0,0"
+                         TextWrapping="Wrap"
+                         Foreground="{DynamicResource ThemeSubTextBrush}"
+                         Text="{Binding ViewedAddress}"/>
+
+    <SelectableTextBlock DockPanel.Dock="Top"
+                         Margin="4,0,0,0"
+                         TextWrapping="Wrap"
+                         Foreground="{DynamicResource ThemeSubTextBrush}"
+                         Text="{Binding TrueAddress}"/>
+
+    <SelectableTextBlock DockPanel.Dock="Top"
+                         Margin="4,0,0,2"
+                         TextWrapping="Wrap"
+                         Foreground="{DynamicResource ThemeSubTextBrush}"
+                         Text="{Binding DisplayedPing}"/>
+
+    <Control DockPanel.Dock="Top"
+             Height="8"/>
+
+    <views:RowSideAlignedPanel>
+      <ItemsControl VerticalAlignment="Bottom"
+                    ItemsSource="{Binding CacheData.Links}"
+                    Name="Links">
+        <ItemsControl.ItemsPanel>
+          <ItemsPanelTemplate>
+            <WrapPanel Orientation="Horizontal"/>
+          </ItemsPanelTemplate>
+        </ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="models:ServerInfoLink">
+            <views:ServerInfoLinkControl DataContext="{Binding}"/>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+
+      <DockPanel Dock="Right">
+        <!-- Favorite add/remove button -->
+        <Button Name="FavoriteButton"
+                Classes="FavoriteButton"
+                Classes.OpenRight="{Binding ViewedInFavoritesPane}"
+                Classes.IsFavorite="{Binding IsFavorite}"
+                Command="{Binding FavoriteButtonPressed}">
+          <views:IconLabel Name="FavoriteButtonIconLabel"
+                           Content="{Binding FavoriteButtonText}"
+                           Height="20"/>
+        </Button>
+
+        <!-- Raise to top button. -->
+        <Button IsVisible="{Binding ViewedInFavoritesPane}"
+                Classes="OpenLeft"
+                Content="{loc:Loc server-entry-raise}"
+                Command="{Binding FavoriteRaiseButtonPressed}"/>
+      </DockPanel>
+    </views:RowSideAlignedPanel>
+  </DockPanel>
+</UserControl>

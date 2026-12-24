@@ -82,13 +82,6 @@ public sealed class DataManager : ReactiveObject
     private bool _passSpoofedFingerprint = false;
     private LoginManager? _loginManager;
 
-    static DataManager()
-    {
-        SqlMapper.AddTypeHandler(new GuidTypeHandler());
-        SqlMapper.AddTypeHandler(new DateTimeOffsetTypeHandler());
-        SqlMapper.AddTypeHandler(new UriTypeHandler());
-    }
-
     public DataManager()
     {
         Filters = new ServerFilterCollection(this);
@@ -380,16 +373,19 @@ public sealed class DataManager : ReactiveObject
         // Chosen before reading: a write finishing in between must not let the older row through.
         var keys = _configEntries.Keys
             .Where(key => key.StartsWith(prefix, StringComparison.Ordinal) && !_configWriter.HasPending(key))
-            .ToArray();
+            .ToHashSet();
 
         using var connection = new SqliteConnection(GetCfgDbConnectionString());
         connection.Open();
 
-        ApplyConfigRows(connection.Query<(string, object)>(
-            "SELECT Key, Value FROM Config WHERE Key IN @Keys", new { Keys = keys }));
+        ApplyConfigRows(ReadConfigRows(connection).Where(row => keys.Contains(row.Key)));
     }
 
-    private void ApplyConfigRows(IEnumerable<(string, object)> configRows)
+    private static List<(string Key, object? Value)> ReadConfigRows(SqliteConnection connection)
+        => connection.ReadAll("SELECT Key, Value FROM Config",
+            row => (row.GetString(0), row.IsDBNull(1) ? null : row.GetValue(1)));
+
+    private void ApplyConfigRows(IEnumerable<(string Key, object? Value)> configRows)
     {
         foreach (var (k, v) in configRows)
         {
@@ -399,11 +395,11 @@ public sealed class DataManager : ReactiveObject
             if (entry.Type == typeof(string))
                 Set((string?)v);
             else if (entry.Type == typeof(bool))
-                Set((long)v != 0);
+                Set((long)v! != 0);
             else if (entry.Type == typeof(int))
-                Set((int)(long)v);
+                Set((int)(long)v!);
             else if (entry.Type == typeof(long))
-                Set((long)v);
+                Set((long)v!);
 
             void Set<T>(T value) => ((CVarEntry<T>)entry).ValueInternal = value;
         }
@@ -413,36 +409,38 @@ public sealed class DataManager : ReactiveObject
     {
         // Load logins.
         _logins.AddOrUpdate(
-            sqliteConnection.Query<(Guid id, string name, string token, DateTimeOffset expires)>(
-                    "SELECT UserId, UserName, Token, Expires FROM Login")
-                .Select(l => new LoginInfo
+            sqliteConnection.ReadAll("SELECT UserId, UserName, Token, Expires FROM Login",
+                row => new LoginInfo
                 {
-                    UserId = l.id,
-                    Username = l.name,
-                    Token = new LoginToken(l.token, l.expires)
+                    UserId = Guid.Parse(row.GetString(0)),
+                    Username = row.GetString(1),
+                    Token = new LoginToken(row.GetString(2), row.GetTime(3))
                 }));
 
         // Favorites
         _favoriteServers.AddOrUpdate(
-            sqliteConnection.Query<(string addr, string name, DateTimeOffset raiseTime)>(
-                    "SELECT Address,Name,RaiseTime FROM FavoriteServer")
-                .Select(l => new FavoriteServer(l.name, l.addr, l.raiseTime)));
+            sqliteConnection.ReadAll("SELECT Address, Name, RaiseTime FROM FavoriteServer",
+                row => new FavoriteServer(row.GetStringOrNull(1), row.GetString(0), row.GetTime(2))));
 
         // Engine installations
         _engineInstallations.AddOrUpdate(
-            sqliteConnection.Query<InstalledEngineVersion>("SELECT Version,Signature FROM EngineInstallation"));
+            sqliteConnection.ReadAll("SELECT Version, Signature FROM EngineInstallation",
+                row => new InstalledEngineVersion(row.GetString(0), row.GetString(1))));
 
         // Engine modules
-        _modules.AddRange(sqliteConnection.Query<InstalledEngineModule>("SELECT Name, Version FROM EngineModule"));
+        _modules.AddRange(sqliteConnection.ReadAll("SELECT Name, Version FROM EngineModule",
+            row => new InstalledEngineModule(row.GetString(0), row.GetString(1))));
 
         // Load CVars.
-        ApplyConfigRows(sqliteConnection.Query<(string, object)>("SELECT Key, Value FROM Config"));
+        ApplyConfigRows(ReadConfigRows(sqliteConnection));
 
-        _filters.UnionWith(sqliteConnection.Query<ServerFilter>("SELECT Category, Data FROM ServerFilter"));
-        _hubs.AddRange(sqliteConnection.Query<Hub>("SELECT Address,Priority FROM Hub"));
+        _filters.UnionWith(sqliteConnection.ReadAll("SELECT Category, Data FROM ServerFilter",
+            row => new ServerFilter((ServerFilterCategory)row.GetInt32(0), row.GetString(1))));
+        _hubs.AddRange(sqliteConnection.ReadAll("SELECT Address, Priority FROM Hub",
+            row => new Hub(new Uri(row.GetString(0)), row.GetInt64(1))));
 
-        foreach (var (identifier, version) in sqliteConnection.Query<(string, string)>(
-                     "SELECT Identifier, Version FROM AcceptedPrivacyPolicy"))
+        foreach (var (identifier, version) in sqliteConnection.ReadAll("SELECT Identifier, Version FROM AcceptedPrivacyPolicy",
+                     row => (row.GetString(0), row.GetString(1))))
         {
             _acceptedPrivacyPolicies[identifier] = version;
         }

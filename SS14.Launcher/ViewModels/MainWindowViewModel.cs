@@ -194,48 +194,27 @@ public sealed class MainWindowViewModel : ViewModelBase, IErrorOverlayOwner
         _didStartingInit = true;
         try
         {
-            await StartLauncherInfo();
+            StartLauncherInfo();
+            await SCRISK_CheckLauncherUpdate();
         }
         catch (Exception e)
         {
             // This is async void, an exception here would take down the whole launcher.
             Log.Error(e, "Startup initialisation failed");
         }
-        finally
-        {
-            BusyTask = null;
-        }
     }
 
-    private async Task StartLauncherInfo()
+    private static void StartLauncherInfo()
     {
-        BusyTask = _loc.GetString("main-window-busy-endpoint-init");
-
         var launcherInfo = Locator.Current.GetRequiredService<LauncherInfoManager>();
 
         // Right before the fork loads its own launcher info, replay the vanilla launcher's startup info.json
         // request (discarded) so the fork isn't missing it on the wire. Opt-out: SanabiCVars.MimicUpstreamRequests.
         Locator.Current.GetRequiredService<SanabiUpstreamMimicry>().FireStartupRequestsInBackground();
 
+        // Nothing waits for this, the window can be used right away. If this launcher turns out to be out of date, the
+        // overlay saying so shows up late.
         launcherInfo.Initialize();
-
-        BusyTask = _loc.GetString("main-window-busy-checking-update");
-
-        // The launcher info is retried for longer than anyone should look at the busy screen. The check carries on
-        // behind it, and still shows the "out of date" overlay if it turns out to be needed.
-        await Task.WhenAny(CheckLauncherUpdateAndLogErrors(), Task.Delay(TimeSpan.FromSeconds(4.5)));
-    }
-
-    private async Task CheckLauncherUpdateAndLogErrors()
-    {
-        try
-        {
-            await SCRISK_CheckLauncherUpdate();
-        }
-        catch (Exception e)
-        {
-            Log.Error(e, "Failed to check for launcher updates");
-        }
     }
 
     public void SetLoginMenuShowing(bool value, bool switchViewmodelToLogin = true)

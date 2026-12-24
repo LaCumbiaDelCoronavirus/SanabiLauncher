@@ -34,15 +34,17 @@ public sealed partial class Updater : ReactiveObject
     // How many bytes a compression attempt needs to save to be considered "worth it".
     private const int CompressionSavingsThreshold = 10;
 
-    private static readonly IDeserializer ResourceManifestDeserializer =
+    // Slow to build and only needed once something is downloaded, so not at startup.
+    private static readonly Lazy<IDeserializer> ResourceManifestDeserializer = new(() =>
         new DeserializerBuilder()
             .WithNamingConvention(CamelCaseNamingConvention.Instance)
             .IgnoreUnmatchedProperties()
-            .Build();
+            .Build());
 
     private readonly DataManager _cfg;
     private readonly IEngineManager _engineManager;
     private readonly HttpClient _http;
+    private readonly ContentManager? _contentManager;
     private bool _updating;
 
     public Updater()
@@ -50,6 +52,7 @@ public sealed partial class Updater : ReactiveObject
         _cfg = Locator.Current.GetRequiredService<DataManager>();
         _engineManager = Locator.Current.GetRequiredService<IEngineManager>();
         _http = Locator.Current.GetRequiredService<HttpClient>();
+        _contentManager = Locator.Current.GetRequiredService<ContentManager>();
     }
 
     // Note: these get updated from different threads. Observe responsibly.
@@ -73,6 +76,13 @@ public sealed partial class Updater : ReactiveObject
         CancellationToken cancel = default)
     {
         return await GuardUpdateAsync(() => SanabiRunDownloadsAsync(() => InstallContentBundle(archive, zipHash, metadata, cancel)));
+    }
+
+    // It's initialized in the background, a connection right at startup can be faster than that.
+    private async Task EnsureContentDbReadyAsync(CancellationToken cancel)
+    {
+        if (_contentManager != null)
+            await _contentManager.EnsureInitializedAsync().WaitAsync(cancel);
     }
 
     private async Task<T?> GuardUpdateAsync<T>(Func<Task<T>> func) where T : class
@@ -122,6 +132,8 @@ public sealed partial class Updater : ReactiveObject
         var moduleManifest =
             new Lazy<Task<EngineModuleManifest>>(() => _engineManager.GetEngineModuleManifest(cancel));
 
+        await EnsureContentDbReadyAsync(cancel);
+
         // ReSharper disable once UseAwaitUsing
         using var con = ContentManager.GetSqliteConnection();
         var versionRowId = await SanabiDownloadAlongsideEngineAsync(
@@ -144,6 +156,8 @@ public sealed partial class Updater : ReactiveObject
         ContentBundleMetadata metadata,
         CancellationToken cancel)
     {
+        await EnsureContentDbReadyAsync(cancel);
+
         // ReSharper disable once UseAwaitUsing
         using var con = ContentManager.GetSqliteConnection();
 
@@ -893,7 +907,7 @@ public sealed partial class Updater : ReactiveObject
             return null;
 
         using var streamReader = new StreamReader(resourceManifest);
-        var manifestData = ResourceManifestDeserializer.Deserialize<ResourceManifestData?>(streamReader);
+        var manifestData = ResourceManifestDeserializer.Value.Deserialize<ResourceManifestData?>(streamReader);
         return manifestData;
     }
 

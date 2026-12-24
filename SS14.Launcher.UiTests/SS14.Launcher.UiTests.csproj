@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../Launcher.props" />
+
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <!-- Apart from SS14.Launcher.Tests, which has tests that need there to be no Avalonia application in the process. -->
+  <ItemGroup>
+    <PackageReference Include="Avalonia.Headless.NUnit"/>
+    <PackageReference Include="nunit"/>
+    <PackageReference Include="NUnit.Analyzers"/>
+    <PackageReference Include="NUnit3TestAdapter"/>
+    <PackageReference Include="Microsoft.NET.Test.Sdk"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SS14.Launcher\SS14.Launcher.csproj"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\SS14.Launcher.Tests\SanabiRecordingHttpHandler.cs" Link="SanabiRecordingHttpHandler.cs"/>
+    <Compile Include="..\SS14.Launcher.Tests\SanabiTestDataDirectory.cs" Link="SanabiTestDataDirectory.cs"/>
+  </ItemGroup>
+</Project>

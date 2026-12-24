@@ -205,6 +205,8 @@ internal sealed class SanabiConfigWriter(string connectionString)
 
     private void Write(IReadOnlyList<Command> commands)
     {
+        SanabiDapperSetup.Ensure();
+
         using var connection = new SqliteConnection(connectionString);
         connection.Open();
         using var transaction = connection.BeginTransaction();

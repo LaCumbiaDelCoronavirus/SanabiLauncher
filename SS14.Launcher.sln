@@ -50,6 +50,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SS14.Launcher.StealthProbe.
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SS14.Launcher.DownloadBenchmark", "SS14.Launcher.DownloadBenchmark\SS14.Launcher.DownloadBenchmark.csproj", "{5DE0121C-88DD-4238-9712-D2C9A1E9D114}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SS14.Launcher.UiTests", "SS14.Launcher.UiTests\SS14.Launcher.UiTests.csproj", "{8CBDE8DD-FFAC-4F91-8339-8E334A76FDEE}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -180,6 +182,18 @@ Global
 		{5DE0121C-88DD-4238-9712-D2C9A1E9D114}.Release|x64.Build.0 = Release|Any CPU
 		{5DE0121C-88DD-4238-9712-D2C9A1E9D114}.Release|x86.ActiveCfg = Release|Any CPU
 		{5DE0121C-88DD-4238-9712-D2C9A1E9D114}.Release|x86.Build.0 = Release|Any CPU
+		{8CBDE8DD-FFAC-4F91-8339-8E334A76FDEE}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{8CBDE8DD-FFAC-4F91-8339-8E334A76FDEE}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{8CBDE8DD-FFAC-4F91-8339-8E334A76FDEE}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{8CBDE8DD-FFAC-4F91-8339-8E334A76FDEE}.Debug|x64.Build.0 = Debug|Any CPU
+		{8CBDE8DD-FFAC-4F91-8339-8E334A76FDEE}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{8CBDE8DD-FFAC-4F91-8339-8E334A76FDEE}.Debug|x86.Build.0 = Debug|Any CPU
+		{8CBDE8DD-FFAC-4F91-8339-8E334A76FDEE}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{8CBDE8DD-FFAC-4F91-8339-8E334A76FDEE}.Release|Any CPU.Build.0 = Release|Any CPU
+		{8CBDE8DD-FFAC-4F91-8339-8E334A76FDEE}.Release|x64.ActiveCfg = Release|Any CPU
+		{8CBDE8DD-FFAC-4F91-8339-8E334A76FDEE}.Release|x64.Build.0 = Release|Any CPU
+		{8CBDE8DD-FFAC-4F91-8339-8E334A76FDEE}.Release|x86.ActiveCfg = Release|Any CPU
+		{8CBDE8DD-FFAC-4F91-8339-8E334A76FDEE}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

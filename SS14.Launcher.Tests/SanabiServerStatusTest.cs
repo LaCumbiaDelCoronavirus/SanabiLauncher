@@ -216,6 +216,95 @@ public sealed class SanabiServerStatusTest
         });
     }
 
+    [Test]
+    public async Task ASlowHubDoesNotHoldUpThoseBeforeIt()
+    {
+        var release = new TaskCompletionSource();
+        var handler = new SanabiRecordingHttpHandler(async (request, _) =>
+        {
+            if (request.RequestUri!.Host == "b.hub.invalid")
+                await release.Task;
+
+            return ListOf(request);
+        });
+        var cache = Cache(handler);
+
+        cache.RequestRefresh();
+        await WaitFor(() => cache.AllServers.Count != 0);
+        var first = cache.AllServers.Single();
+        Assert.Multiple(() =>
+        {
+            Assert.That(first.HubAddress, Is.EqualTo(HubA));
+            Assert.That(cache.IsListCurrent, Is.True);
+            Assert.That(cache.Status, Is.EqualTo(RefreshListStatus.UpdatingMaster), "Not done yet");
+        });
+
+        release.SetResult();
+        await WaitFor(() => cache.Status == RefreshListStatus.Updated);
+        Assert.Multiple(() =>
+        {
+            Assert.That(cache.AllServers, Has.Count.EqualTo(2));
+            Assert.That(cache.AllServers[0], Is.SameAs(first), "Open entries would be closed");
+            Assert.That(handler.Requests, Has.Count.EqualTo(2));
+        });
+    }
+
+    [Test]
+    public async Task ServersAreNeverShownFromAHubOfLowerPriorityFirst()
+    {
+        var release = new TaskCompletionSource();
+        var handler = new SanabiRecordingHttpHandler(async (request, _) =>
+        {
+            if (request.RequestUri!.Host == "a.hub.invalid")
+                await release.Task;
+
+            return Json("""[{"address":"ss14://shared.invalid","statusData":{"name":"A"}}]""");
+        });
+        var cache = Cache(handler);
+
+        cache.RequestRefresh();
+        await WaitFor(() => handler.Requests.Count == 2);
+        await Task.Delay(300); // Hub B has long answered.
+        Assert.That(cache.AllServers, Is.Empty);
+
+        release.SetResult();
+        await WaitFor(() => cache.Status == RefreshListStatus.Updated);
+        Assert.That(cache.AllServers.Single().HubAddress, Is.EqualTo(HubA));
+    }
+
+    [Test]
+    public async Task TheOldListStaysUnusableUntilTheRefreshIsOverAndGoesAwayIfItFails()
+    {
+        TaskCompletionSource? release = null;
+        var handler = new SanabiRecordingHttpHandler(async (request, _) =>
+        {
+            if (release == null)
+                return ListOf(request);
+
+            await release.Task;
+            return Json("{}", HttpStatusCode.InternalServerError);
+        });
+        var cache = Cache(handler);
+        await Refresh(cache);
+        Assert.That(cache.IsListCurrent, Is.True);
+
+        release = new TaskCompletionSource();
+        cache.RequestRefresh();
+        Assert.Multiple(() =>
+        {
+            Assert.That(cache.AllServers, Has.Count.EqualTo(2));
+            Assert.That(cache.IsListCurrent, Is.False);
+        });
+
+        release.SetResult();
+        await WaitFor(() => cache.Status == RefreshListStatus.Error);
+        Assert.Multiple(() =>
+        {
+            Assert.That(cache.AllServers, Is.Empty);
+            Assert.That(cache.IsListCurrent, Is.True);
+        });
+    }
+
     private static ServerStatusData OnlineServer() => new(ServerAddress) { Status = ServerStatusCode.Online };
 
     private static HttpResponseMessage ListOf(HttpRequestMessage request)

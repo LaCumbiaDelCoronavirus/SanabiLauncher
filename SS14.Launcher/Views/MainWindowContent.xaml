@@ -38,10 +38,12 @@
                       Content="{Binding ProxyBanner}"/>
 
       <!-- Shown while a connection / content download runs in the background -->
-      <Panel DockPanel.Dock="Top"
-             IsVisible="{Binding ConnectingVM.IsBackgrounded, FallbackValue=False}">
-        <v:SanabiConnectingBannerView DataContext="{Binding ConnectingVM}"/>
-      </Panel>
+      <v:SanabiDeferred DockPanel.Dock="Top"
+                        Show="{Binding ConnectingVM.IsBackgrounded, FallbackValue=False}">
+        <DataTemplate>
+          <v:SanabiConnectingBannerView DataContext="{Binding ConnectingVM}"/>
+        </DataTemplate>
+      </v:SanabiDeferred>
 
       <!-- Header -->
       <Panel DockPanel.Dock="Top">
@@ -100,9 +102,11 @@
           </TabControl.ItemTemplate>
         </TabControl>
         <!-- Login interface when not showing login menu -->
-        <v:MainWindowLogin
-          IsVisible="{Binding $parent.DataContext.ShowLoginMenu}"
-          DataContext="{Binding LoginViewModel}"/>
+        <v:SanabiDeferred Show="{Binding ShowLoginMenu}">
+          <DataTemplate>
+            <v:MainWindowLogin DataContext="{Binding LoginViewModel}"/>
+          </DataTemplate>
+        </v:SanabiDeferred>
       </Grid>
     </DockPanel>
 

@@ -65,6 +65,8 @@
                                       ListText="{Binding ListText}"
                                       SpinnerVisible="{Binding SpinnerVisible}"
                                       ShowHeader="True"
+                                      IsListCurrent="{Binding IsListCurrent}"
+                                      Classes="Virtualized"
                                       Classes.filtersClosed="{Binding !FiltersVisible}"/>
 
       <!-- TODO: Make this look good -->

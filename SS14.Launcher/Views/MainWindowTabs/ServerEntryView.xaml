@@ -3,28 +3,19 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:mainWindowTabs="clr-namespace:SS14.Launcher.ViewModels.MainWindowTabs"
-             xmlns:models="clr-namespace:SS14.Launcher.Models"
+             xmlns:mainWindowTabsViews="clr-namespace:SS14.Launcher.Views.MainWindowTabs"
              xmlns:controls="clr-namespace:SS14.Launcher.Controls"
              xmlns:views="clr-namespace:SS14.Launcher.Views"
              xmlns:loc="clr-namespace:SS14.Launcher.Localization"
              mc:Ignorable="d"
              d:DesignWidth="800"
              d:DesignHeight="450"
+             x:DataType="mainWindowTabs:ServerEntryViewModel"
+             x:CompileBindings="True"
              x:Class="SS14.Launcher.Views.MainWindowTabs.ServerEntryView">
   <Design.DataContext>
     <mainWindowTabs:ServerEntryViewModel/>
   </Design.DataContext>
-
-  <UserControl.Styles>
-    <Style Selector="Button.FavoriteButton > views|IconLabel">
-      <Setter Property="Icon"
-              Value="{DynamicResource 'ButtonIcon-star-outline'}"/>
-    </Style>
-    <Style Selector="Button.FavoriteButton.IsFavorite > views|IconLabel">
-      <Setter Property="Icon"
-              Value="{DynamicResource 'ButtonIcon-star'}"/>
-    </Style>
-  </UserControl.Styles>
 
   <Panel>
     <Expander Name="Expando"
@@ -36,15 +27,18 @@
             <ColumnDefinition Width="*"/>
             <!-- Server Name -->
             <!-- <ColumnDefinition SharedSizeGroup="PingCol" MinWidth="80" Width="Auto" /> -->
-            <ColumnDefinition SharedSizeGroup="TimeCol"
-                              MinWidth="80"
+            <ColumnDefinition MinWidth="80"
                               Width="Auto"/>
-            <ColumnDefinition SharedSizeGroup="StatusCol"
-                              MinWidth="80"
+            <ColumnDefinition MinWidth="80"
                               Width="Auto"/>
-            <ColumnDefinition SharedSizeGroup="ConnectCol"
-                              Width="Auto"/>
+            <ColumnDefinition Width="Auto"/>
           </Grid.ColumnDefinitions>
+
+          <!-- Keep the columns aligned with other rows while there is no data -->
+          <mainWindowTabsViews:SanabiColumnCell Column="Time"
+                                                Grid.Column="1"/>
+          <mainWindowTabsViews:SanabiColumnCell Column="Status"
+                                                Grid.Column="2"/>
 
           <Border Grid.Column="0"
                   Classes="GridCell">
@@ -69,7 +63,7 @@
                        Classes="Center"/>
           </Border>
 
-          <Border Grid.Column="1"
+          <mainWindowTabsViews:SanabiColumnCell Column="Time" Grid.Column="1"
                   Classes="GridCell"
                   IsVisible="{Binding HaveData}">
             <Panel>
@@ -80,108 +74,31 @@
                          HorizontalAlignment="Right"
                          IsVisible="{Binding RoundStatusString,Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
             </Panel>
-          </Border>
+          </mainWindowTabsViews:SanabiColumnCell>
 
-          <Border Grid.Column="2"
+          <mainWindowTabsViews:SanabiColumnCell Column="Status" Grid.Column="2"
                   Classes="GridCell"
                   IsVisible="{Binding HaveData}">
             <TextBlock DockPanel.Dock="Right"
                        Classes="Numeric"
                        Text="{Binding PlayerCountString}"/>
-          </Border>
+          </mainWindowTabsViews:SanabiColumnCell>
 
-          <Border Grid.Column="3"
+          <mainWindowTabsViews:SanabiColumnCell Column="Connect" Grid.Column="3"
                   Classes="GridCell">
             <Button IsEnabled="{Binding IsOnline}"
                     DockPanel.Dock="Right"
                     Content="{loc:Loc server-entry-connect}"
                     Command="{Binding ConnectPressed}"/>
-          </Border>
+          </mainWindowTabsViews:SanabiColumnCell>
         </Grid>
       </Expander.Header>
-      <DockPanel Margin="4">
-        <SelectableTextBlock DockPanel.Dock="Top"
-                             Name="Description"
-                             Margin="4,0,4,4"
-                             Text="{Binding Description}"
-                             TextWrapping="Wrap"/>
-
-        <SelectableTextBlock DockPanel.Dock="Top"
-                             Margin="4,0,0,0"
-                             TextWrapping="Wrap"
-                             Foreground="{DynamicResource ThemeSubTextBrush}"
-                             Text="{Binding FetchedFrom}"
-                             IsVisible="{Binding ShowFetchedFrom}"/>
-
-        <SelectableTextBlock DockPanel.Dock="Top"
-                             Margin="4,0,0,0"
-                             TextWrapping="Wrap"
-                             Foreground="{DynamicResource ThemeSubTextBrush}"
-                             Text="{Binding MapName}"/>
-
-        <SelectableTextBlock DockPanel.Dock="Top"
-                             Margin="4,0,4,4"
-                             TextWrapping="Wrap"
-                             Foreground="{DynamicResource ThemeSubTextBrush}"
-                             Text="{Binding DisplayedPreset}"/>
-
-        <SelectableTextBlock DockPanel.Dock="Top"
-                             Margin="4,0,0,0"
-                             TextWrapping="Wrap"
-                             Foreground="{DynamicResource ThemeSubTextBrush}"
-                             Text="{Binding ViewedAddress}"/>
-
-        <SelectableTextBlock DockPanel.Dock="Top"
-                             Margin="4,0,0,0"
-                             TextWrapping="Wrap"
-                             Foreground="{DynamicResource ThemeSubTextBrush}"
-                             Text="{Binding TrueAddress}"/>
-
-        <SelectableTextBlock DockPanel.Dock="Top"
-                             Margin="4,0,0,2"
-                             TextWrapping="Wrap"
-                             Foreground="{DynamicResource ThemeSubTextBrush}"
-                             Text="{Binding DisplayedPing}"/>
-
-        <Control DockPanel.Dock="Top"
-                 Height="8"/>
-
-        <views:RowSideAlignedPanel>
-          <ItemsControl VerticalAlignment="Bottom"
-                        ItemsSource="{Binding CacheData.Links}"
-                        Name="Links">
-            <ItemsControl.ItemsPanel>
-              <ItemsPanelTemplate>
-                <WrapPanel Orientation="Horizontal"/>
-              </ItemsPanelTemplate>
-            </ItemsControl.ItemsPanel>
-            <ItemsControl.ItemTemplate>
-              <DataTemplate x:DataType="models:ServerInfoLink">
-                <views:ServerInfoLinkControl DataContext="{Binding}"/>
-              </DataTemplate>
-            </ItemsControl.ItemTemplate>
-          </ItemsControl>
-
-          <DockPanel Dock="Right">
-            <!-- Favorite add/remove button -->
-            <Button Name="FavoriteButton"
-                    Classes="FavoriteButton"
-                    Classes.OpenRight="{Binding ViewedInFavoritesPane}"
-                    Classes.IsFavorite="{Binding IsFavorite}"
-                    Command="{Binding FavoriteButtonPressed}">
-              <views:IconLabel Name="FavoriteButtonIconLabel"
-                               Content="{Binding FavoriteButtonText}"
-                               Height="20"/>
-            </Button>
-
-            <!-- Raise to top button. -->
-            <Button IsVisible="{Binding ViewedInFavoritesPane}"
-                    Classes="OpenLeft"
-                    Content="{loc:Loc server-entry-raise}"
-                    Command="{Binding FavoriteRaiseButtonPressed}"/>
-          </DockPanel>
-        </views:RowSideAlignedPanel>
-      </DockPanel>
+      <!-- From the expander, as the view model doesn't announce changes to its own IsExpanded -->
+      <views:SanabiDeferred Show="{Binding #Expando.IsExpanded}">
+        <DataTemplate x:DataType="mainWindowTabs:ServerEntryViewModel">
+          <mainWindowTabsViews:SanabiServerDetailsView/>
+        </DataTemplate>
+      </views:SanabiDeferred>
     </Expander>
   </Panel>
 

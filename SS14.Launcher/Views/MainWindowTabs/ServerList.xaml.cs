@@ -60,6 +60,28 @@ public sealed partial class ServerList : TemplatedControl
         set => SetAndRaise(SpinnerVisibleProperty, ref _spinnerVisible, value);
     }
 
+    public static readonly StyledProperty<bool> IsListCurrentProperty =
+        AvaloniaProperty.Register<ServerList, bool>(nameof(IsListCurrent), defaultValue: true);
+
+    /// <summary>
+    ///     False while the list is about to be replaced: it can still be read, but not used.
+    /// </summary>
+    public bool IsListCurrent
+    {
+        get => GetValue(IsListCurrentProperty);
+        set => SetValue(IsListCurrentProperty, value);
+    }
+
+    private readonly Dictionary<string, SanabiColumnWidth> _columnWidths = new();
+
+    internal SanabiColumnWidth EnsureColumnWidth(string column)
+    {
+        if (!_columnWidths.TryGetValue(column, out var width))
+            _columnWidths.Add(column, width = new SanabiColumnWidth());
+
+        return width;
+    }
+
     public static readonly DirectProperty<ServerList, IReadOnlyCollection<ServerEntryViewModel>> ListProperty =
         AvaloniaProperty.RegisterDirect<ServerList, IReadOnlyCollection<ServerEntryViewModel>>(
             nameof(List),

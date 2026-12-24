@@ -44,6 +44,9 @@ public class ServerListTabViewModel : MainWindowTabViewModel
 
     public bool SpinnerVisible => _serverListCache.Status < RefreshListStatus.Updated;
 
+    /// <inheritdoc cref="ServerListCache.IsListCurrent"/>
+    public bool IsListCurrent => _serverListCache.IsListCurrent || _searchedServers.Count == 0;
+
     public string ListText
     {
         get
@@ -106,6 +109,9 @@ public class ServerListTabViewModel : MainWindowTabViewModel
                     this.RaisePropertyChanged(nameof(ListText));
                     this.RaisePropertyChanged(nameof(SpinnerVisible));
                     break;
+                case nameof(ServerListCache.IsListCurrent):
+                    this.RaisePropertyChanged(nameof(IsListCurrent));
+                    break;
             }
 
             NoHubsPresent = _dataManager.Hubs.Count == 0 && HubSettingsViewModel.EnabledDefaultHubs.Length == 0;
@@ -137,8 +143,11 @@ public class ServerListTabViewModel : MainWindowTabViewModel
 
     private void ServerListUpdated(object? sender, NotifyCollectionChangedEventArgs notifyCollectionChangedEventArgs)
     {
-        // The list only changes as a whole, and new data needs new view models.
-        _entries.Clear();
+        // New data needs new view models. Servers of hubs that answered earlier in the same refresh keep theirs.
+        var servers = _serverListCache.AllServers.ToHashSet();
+        foreach (var removed in _entries.Keys.Where(server => !servers.Contains(server)).ToList())
+            _entries.Remove(removed);
+
         Filters.UpdatePresentFilters(_serverListCache.AllServers);
 
         UpdateSearchedList();
@@ -163,6 +172,7 @@ public class ServerListTabViewModel : MainWindowTabViewModel
         _searchedServers.ReplaceAll(sortList.Select(ResolveEntry).ToList());
 
         this.RaisePropertyChanged(nameof(ListText));
+        this.RaisePropertyChanged(nameof(IsListCurrent));
     }
 
     private ServerEntryViewModel ResolveEntry(ServerStatusData server)

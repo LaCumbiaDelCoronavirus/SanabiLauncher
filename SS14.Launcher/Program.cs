@@ -2,8 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Logging;
 using Avalonia.Media;
@@ -90,6 +93,39 @@ internal static class Program
         Log.Logger = logCfg.CreateLogger();
 
         VcRedistCheck.Check();
+
+        // At the same time as Avalonia connects to the windowing system, neither needs the other. BuildAvaloniaApp waits
+        // for it before anything else runs. Not on a pool thread, those are wanted for the first requests.
+        DataManager? cfg = null;
+        var loading = Task.Factory.StartNew(() =>
+        {
+            cfg = LoadConfig();
+            RegisterServices(cfg);
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
+        try
+        {
+            BuildAvaloniaApp(loading).StartWithClassicDesktopLifetime(args);
+        }
+        finally
+        {
+            // Only still running if Avalonia failed to start. If loading is what failed, that's being thrown already.
+            ((IAsyncResult)loading).AsyncWaitHandle.WaitOne();
+
+            // The config first, so that a failure to write it still gets logged.
+            try
+            {
+                cfg?.Close();
+            }
+            finally
+            {
+                Log.CloseAndFlush();
+            }
+        }
+    }
+
+    private static DataManager LoadConfig()
+    {
         LauncherPaths.CreateDirs();
 
         var cfg = new DataManager();
@@ -130,22 +166,7 @@ internal static class Program
             .CreateLogger());
 #endif
 
-        try
-        {
-            BuildAvaloniaApp(cfg).StartWithClassicDesktopLifetime(args);
-        }
-        finally
-        {
-            // The config first, so that a failure to write it still gets logged.
-            try
-            {
-                cfg.Close();
-            }
-            finally
-            {
-                Log.CloseAndFlush();
-            }
-        }
+        return cfg;
     }
 
     private static unsafe void CheckWindowsVersion()
@@ -228,11 +249,11 @@ internal static class Program
         }
     }
 
-    // Avalonia configuration, don't remove; also used by visual designer.
-    private static AppBuilder BuildAvaloniaApp(DataManager cfg)
+    /// <summary>
+    ///     Creates everything the UI and the first requests need. Runs before the app and its dispatcher exist.
+    /// </summary>
+    private static void RegisterServices(DataManager cfg)
     {
-        var locator = Locator.CurrentMutable;
-
         // Before the HTTP client exists: every request it makes goes through the proxy gate.
         var proxyManager = new SanabiProxyManager(cfg);
         var http = SanabiProxyHttp.CreateHttpClient(proxyManager);
@@ -258,7 +279,13 @@ internal static class Program
 
         Log.Debug("Launcher fingerprint resolved: {Fingerprint}", cfg.DynamicFingerprint);
 
-        Locator.CurrentMutable.RegisterConstant(http);
+        RegisterServices(cfg, proxyManager, http);
+    }
+
+    internal static void RegisterServices(DataManager cfg, SanabiProxyManager proxyManager, HttpClient http)
+    {
+        var locator = Locator.CurrentMutable;
+        locator.RegisterConstant(http);
 
         var loc = new LocalizationManager(cfg);
         var authApi = new AuthApi(http, cfg);
@@ -289,9 +316,15 @@ internal static class Program
         locator.RegisterConstant(new SanabiUpstreamMimicry(http, cfg));
 
         CheckLauncherArchitecture(cfg, engineManager);
+    }
 
+    /// <param name="loading">Finished before the app is created or ReactiveUI is set up.</param>
+    private static AppBuilder BuildAvaloniaApp(Task loading)
+    {
         return AppBuilder.Configure(() => new App())
             .UsePlatformDetect()
+            // Must stay in front of UseReactiveUI: these callbacks run in order, and the services use ReactiveUI too.
+            .AfterPlatformServicesSetup(_ => loading.GetAwaiter().GetResult())
             .With(new FontManagerOptions
             {
                 // Necessary workaround for #84 on Linux

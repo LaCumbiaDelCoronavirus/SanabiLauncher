@@ -1,9 +1,6 @@
 using System;
-using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Controls.Presenters;
-using Avalonia.LogicalTree;
 using Microsoft.Toolkit.Mvvm.ComponentModel;
 
 namespace SS14.Launcher.Views.MainWindowTabs;
@@ -12,36 +9,24 @@ public partial class ServerEntryView : UserControl
 {
     private ObservableRecipient? _activeViewModel;
     private bool _isAttached;
+    private bool _isInUse = true;
+
+    /// <summary>
+    ///     False while this waits to be reused for another server, see <see cref="SanabiServerRows"/>.
+    /// </summary>
+    public bool IsInUse
+    {
+        get => _isInUse;
+        set
+        {
+            _isInUse = value;
+            UpdateActiveViewModel();
+        }
+    }
 
     public ServerEntryView()
     {
         InitializeComponent();
-
-        Links.LayoutUpdated += ApplyStyle;
-    }
-
-    // Sets the style for the link buttons correctly so that they look correct
-    private void ApplyStyle(object? _1, EventArgs _2)
-    {
-        for (var i = 0; i < Links.ItemCount; i++)
-        {
-            if (Links.ContainerFromIndex(i) is not ContentPresenter { Child: ServerInfoLinkControl control } presenter)
-                continue;
-
-            presenter.ApplyTemplate();
-
-            if (Links.ItemCount == 1)
-                return;
-
-            var style = i switch
-            {
-                0 => "OpenRight",
-                _ when i == Links.ItemCount - 1 => "OpenLeft",
-                _ => "OpenBoth",
-            };
-
-            control.GetLogicalChildren().OfType<Button>().FirstOrDefault()?.Classes.Add(style);
-        }
     }
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
@@ -73,7 +58,7 @@ public partial class ServerEntryView : UserControl
     /// </summary>
     private void UpdateActiveViewModel()
     {
-        var shown = _isAttached ? DataContext as ObservableRecipient : null;
+        var shown = _isAttached && _isInUse ? DataContext as ObservableRecipient : null;
         if (ReferenceEquals(shown, _activeViewModel))
             return;
 

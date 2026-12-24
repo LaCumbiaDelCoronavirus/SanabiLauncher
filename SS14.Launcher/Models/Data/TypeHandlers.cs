@@ -5,6 +5,24 @@ using Dapper;
 
 namespace SS14.Launcher.Models.Data;
 
+/// <summary>
+///     Registers the handlers below, once. Call before using Dapper: doing it at startup would load Dapper for nothing.
+/// </summary>
+public static class SanabiDapperSetup
+{
+    static SanabiDapperSetup()
+    {
+        SqlMapper.AddTypeHandler(new GuidTypeHandler());
+        SqlMapper.AddTypeHandler(new DateTimeOffsetTypeHandler());
+        SqlMapper.AddTypeHandler(new UriTypeHandler());
+    }
+
+    public static void Ensure()
+    {
+        // The static constructor does it.
+    }
+}
+
 public sealed class GuidTypeHandler : SqlMapper.TypeHandler<Guid>
 {
     public override void SetValue(IDbDataParameter parameter, Guid value)

@@ -1,0 +1,18 @@
+<Project>
+  <!--
+  Only does something when publishing with PublishReadyToRun, as publish.py does for the launcher.
+
+  By default each assembly is precompiled on its own, and generics of one assembly used with types of another (most of
+  Avalonia's properties) are still compiled every time the launcher starts. These options precompile them as well:
+  - inputbubble: our assemblies may contain code from each other. Fine as they are only ever shipped together.
+    The .NET runtime is not included, it could be a different version.
+  - opt-cross-module, non-local-generics-module: the same for code of the .NET runtime, which checks that it hasn't changed
+    before using it.
+  -->
+  <Target Name="SanabiReadyToRunOptions" AfterTargets="_PrepareForReadyToRunCompilation"
+          Condition="'$(PublishReadyToRun)' == 'true'">
+    <PropertyGroup>
+      <PublishReadyToRunCrossgen2ExtraArgs>$(PublishReadyToRunCrossgen2ExtraArgs);--inputbubble;@(_ReadyToRunCompileList->'--inputbubbleref:%(FullPath)');--opt-cross-module:*;--non-local-generics-module:*</PublishReadyToRunCrossgen2ExtraArgs>
+    </PropertyGroup>
+  </Target>
+</Project>

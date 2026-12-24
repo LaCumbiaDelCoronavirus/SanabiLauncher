@@ -11,6 +11,8 @@
     <DefineConstants Condition="'$(FullRelease)' != 'True'">DEVELOPMENT;$(DefineConstants)</DefineConstants>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <NoWarn>CA1416</NoWarn>
+    <!-- Collecting profiles costs more than it gains in a program that mostly waits for the user. Launcher process only. -->
+    <TieredPGO>false</TieredPGO>
   </PropertyGroup>
   <PropertyGroup Condition="$([MSBuild]::IsOSPlatform('FreeBSD'))">
     <UseSystemSqlite>True</UseSystemSqlite>
@@ -93,6 +95,7 @@
     </Content>
   </ItemGroup>
   <Import Project="..\MSBuild\Robust.Trimming.targets" />
+  <Import Project="..\MSBuild\Sanabi.ReadyToRun.targets" />
 
   <ItemGroup>
     <ProjectReference Include="../Sanabi.Framework/Sanabi.Framework.csproj" />

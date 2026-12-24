@@ -38,6 +38,12 @@ public sealed class ServerListCache : ReactiveObject, IServerSource
     [Reactive]
     public RefreshListStatus Status { get; private set; } = RefreshListStatus.NotUpdated;
 
+    /// <summary>
+    ///     False from the start of a refresh until its first servers arrive, while the list still has the old ones.
+    /// </summary>
+    [Reactive]
+    public bool IsListCurrent { get; private set; } = true;
+
     public ServerListCache()
         : this(
             Locator.Current.GetRequiredService<HubApi>(),
@@ -83,18 +89,21 @@ public sealed class ServerListCache : ReactiveObject, IServerSource
     {
         try
         {
-            _allServers.Clear();
+            // The old servers stay until the first new ones arrive, but only to look at.
+            // Footprint: don't let them be used meanwhile, vanilla has no list to use during a refresh.
+            IsListCurrent = false;
             Status = RefreshListStatus.UpdatingMaster;
 
-            var requests = await FetchHubs(refresh.Token);
-            if (refresh == _refreshCancel)
-                Publish(requests);
+            await PublishAsHubsAnswer(refresh, StartHubRequests(refresh.Token));
         }
         catch (Exception e)
         {
             Log.Error(e, "Failed to fetch server list due to exception");
             if (refresh == _refreshCancel)
+            {
+                Publish([]);
                 Status = RefreshListStatus.Error;
+            }
         }
         finally
         {
@@ -107,9 +116,10 @@ public sealed class ServerListCache : ReactiveObject, IServerSource
     }
 
     /// <summary>
-    ///     Asks every enabled hub for its servers, returning once all requests have finished one way or another.
+    ///     Asks every enabled hub for its servers, all at the same time.
     /// </summary>
-    private async Task<List<(Task<ServerListEntry[]> Request, Uri Hub)>> FetchHubs(CancellationToken cancel)
+    /// <returns>The requests, highest priority first.</returns>
+    private List<(Task<ServerListEntry[]> Request, Uri Hub)> StartHubRequests(CancellationToken cancel)
     {
         var requests = new List<(Task<ServerListEntry[]> Request, Uri Hub)>();
 
@@ -121,30 +131,49 @@ public sealed class ServerListCache : ReactiveObject, IServerSource
         foreach (var hub in _dataManager.Hubs.OrderBy(h => h.Priority))
             requests.Add((_hubApi.GetServers(UrlFallbackSet.FromSingle(hub.Address), cancel), hub.Address));
 
-        // Await all requests
-        try
-        {
-            // await Task.Delay(2000, cancel);
-            await Task.WhenAll(requests.Select(t => t.Request));
-        }
-        catch
-        {
-            // Let's handle any exceptions later, when we have more context
-        }
-
         return requests;
     }
 
-    private void Publish(List<(Task<ServerListEntry[]> Request, Uri Hub)> requests)
+    /// <summary>
+    ///     Shows the servers of each hub once it and all hubs with a higher priority have answered or failed, so one
+    ///         slow hub doesn't hold up those before it.
+    /// </summary>
+    private async Task PublishAsHubsAnswer(CancellationTokenSource refresh,
+        List<(Task<ServerListEntry[]> Request, Uri Hub)> requests)
     {
-        // Server pings are PERMANENTLY DISABLED. This status transition used to correspond to ICMP pings;
-        // it now only builds entries from the hub-provided status. Never probe game servers from here:
-        // launcher-originated probes before connecting are a detection vector.
-        Status = RefreshListStatus.Pinging;
-        var servers = MergeResponses(requests, out var allSucceeded);
-        Status = RefreshListStatus.UpdatingMaster;
+        // Server pings are PERMANENTLY DISABLED. Entries are only built from the hub-provided status. Never probe game
+        // servers from here: launcher-originated probes before connecting are a detection vector.
+        var servers = new List<ServerStatusData>();
+        var addresses = new Dictionary<string, string>(); // Server address -> hub that provided it.
+        var allSucceeded = true;
 
-        _allServers.ReplaceAll(servers); // Still empty from the start of this refresh.
+        for (var i = 0; i < requests.Count; i++)
+        {
+            // Footprint: never skip ahead to a hub that answered sooner. Servers it shares with a hub of higher priority
+            // would first be listed under the wrong one, and opening them would ask the wrong hub for their info.
+            var (request, hub) = requests[i];
+            await ((Task)request).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
+            if (refresh != _refreshCancel)
+                return;
+
+            if (request.IsCompletedSuccessfully)
+            {
+                AddServers(request.Result, hub, servers, addresses);
+            }
+            else
+            {
+                // Footprint: a failed hub is not asked again until the next refresh, as in vanilla. Don't add
+                // automatic retries: the hub would see more requests than a vanilla launcher sends.
+                LogFailedRequest(request, hub);
+                allSucceeded = false;
+            }
+
+            // Don't rebuild the list for every hub if the next one is there already.
+            if (servers.Count != 0 && i + 1 < requests.Count && !requests[i + 1].Request.IsCompleted)
+                Publish(servers);
+        }
+
+        Publish(servers);
 
         if (_allServers.Count == 0)
             // We did not get any servers
@@ -156,50 +185,40 @@ public sealed class ServerListCache : ReactiveObject, IServerSource
             Status = RefreshListStatus.Updated;
     }
 
-    /// <summary>
-    ///     Combines the hub responses, which are in priority order, into one entry per server address.
-    /// </summary>
-    private static List<ServerStatusData> MergeResponses(
-        List<(Task<ServerListEntry[]> Request, Uri Hub)> requests,
-        out bool allSucceeded)
+    private void Publish(List<ServerStatusData> servers)
     {
-        var servers = new List<ServerStatusData>();
-        var addresses = new Dictionary<string, string>(); // Server address -> hub that provided it.
-        allSucceeded = true;
+        // Lists of one refresh only ever grow, so the same length means that the last hubs added nothing.
+        if (!IsListCurrent || servers.Count != _allServers.Count)
+            _allServers.ReplaceAll(servers);
 
-        foreach (var (request, hub) in requests)
+        IsListCurrent = true;
+    }
+
+    /// <summary>
+    ///     Adds a hub's servers, except for those that a hub with a higher priority provided already.
+    /// </summary>
+    private static void AddServers(ServerListEntry[] entries, Uri hub, List<ServerStatusData> servers,
+        Dictionary<string, string> addresses)
+    {
+        foreach (var entry in entries)
         {
-            if (!request.IsCompletedSuccessfully)
+            // Don't add server if it was already provided by another hub with higher priority
+            if (entry?.Address is { } address && addresses.TryGetValue(address, out var previousHub))
             {
-                // Footprint: a failed hub is not asked again until the next refresh, as in vanilla. Don't add
-                // automatic retries: the hub would see more requests than a vanilla launcher sends.
-                LogFailedRequest(request, hub);
-                allSucceeded = false;
+                Log.Verbose("Not adding {Entry} from {ThisHub} because it was already provided by {PreviousHub}",
+                    address,
+                    hub.AbsoluteUri,
+                    previousHub);
+
                 continue;
             }
 
-            foreach (var entry in request.Result)
-            {
-                // Don't add server if it was already provided by another hub with higher priority
-                if (entry?.Address is { } address && addresses.TryGetValue(address, out var previousHub))
-                {
-                    Log.Verbose("Not adding {Entry} from {ThisHub} because it was already provided by {PreviousHub}",
-                        address,
-                        hub.AbsoluteUri,
-                        previousHub);
+            if (TryCreateStatusData(entry, hub.AbsoluteUri) is not { } statusData)
+                continue;
 
-                    continue;
-                }
-
-                if (TryCreateStatusData(entry, hub.AbsoluteUri) is not { } statusData)
-                    continue;
-
-                addresses.Add(statusData.Address, hub.AbsoluteUri);
-                servers.Add(statusData);
-            }
+            addresses.Add(statusData.Address, hub.AbsoluteUri);
+            servers.Add(statusData);
         }
-
-        return servers;
     }
 
     private static void LogFailedRequest(Task request, Uri hub)

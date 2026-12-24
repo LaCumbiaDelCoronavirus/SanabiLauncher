@@ -91,7 +91,6 @@ login-resend-error-title = Error
 main-window-out-of-date-warning-desc = A new version of the launcher exists and this message is only here because it's probably worth downloading! You may either download the new version at the given link or dismiss this warning.
 main-window-out-of-date-dismiss = Fuck off
 
-main-window-busy-endpoint-init = Doing endpoint initialisation
 main-window-login-proceed-logged-out = Proceed logged-out and query hub
 
 tab-servers-no-hubs-title = You have no hub APIs set!

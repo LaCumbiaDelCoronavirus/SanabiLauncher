@@ -94,7 +94,7 @@ public class LauncherMessaging
             using (var client = new NamedPipeClientStream(".", actualPipeName, PipeDirection.InOut, PipeOptions.CurrentUserOnly))
             {
                 // If we are waiting more than 5 seconds something has gone HORRIBLY wrong and we should just let the launcher start.
-                client.Connect(ConfigConstants.LauncherCommandsNamedPipeTimeout);
+                SanabiPipeProbe.Connect(client, actualPipeName, ConfigConstants.LauncherCommandsNamedPipeTimeout);
                 // Command is newline-terminated.
                 byte[] commandEncoded = Encoding.UTF8.GetBytes(string.Join('\n', commands) + "\n");
                 client.Write(commandEncoded);

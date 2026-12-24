@@ -15,9 +15,11 @@
         x:Class="SS14.Launcher.Views.MainWindow"
         Icon="{DynamicResource WindowIcon}"
         DragDrop.AllowDrop="True">
-  <views:MainWindowContent/>
-
-  <Window.DataContext>
+  <!-- Footprint: never create the view model here, only App may. Each one asks every favourite for its status, so a
+       second one doubles the requests game servers see at startup. Vanilla sends one. -->
+  <Design.DataContext>
     <local:MainWindowViewModel/>
-  </Window.DataContext>
+  </Design.DataContext>
+
+  <views:MainWindowContent/>
 </Window>

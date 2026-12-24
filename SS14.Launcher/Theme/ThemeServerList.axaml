@@ -44,14 +44,14 @@
   <Style Selector="mwt|ServerList">
     <Setter Property="Template">
       <ControlTemplate>
-        <DockPanel ZIndex="-1" Grid.IsSharedSizeScope="True">
+        <DockPanel ZIndex="-1">
           <Grid DockPanel.Dock="Top" Margin="24 0 24 0" IsVisible="{TemplateBinding ShowHeader}">
             <Grid.ColumnDefinitions>
               <ColumnDefinition Width="*" /> <!-- Server Name -->
               <!-- <ColumnDefinition SharedSizeGroup="PingCol" MinWidth="80" Width="Auto" /> -->
-              <ColumnDefinition SharedSizeGroup="TimeCol" MinWidth="80" Width="Auto" />
-              <ColumnDefinition SharedSizeGroup="StatusCol" MinWidth="80" Width="Auto" />
-              <ColumnDefinition SharedSizeGroup="ConnectCol" Width="Auto" />
+              <ColumnDefinition MinWidth="80" Width="Auto" />
+              <ColumnDefinition MinWidth="80" Width="Auto" />
+              <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
             <Border Grid.Column="0" Classes="GridCell">
@@ -60,15 +60,15 @@
             <!-- <Border Grid.Column="1" Classes="GridCell">
               <TextBlock Text="Ping (Ms)" Classes="SubText" />
             </Border> -->
-            <Border Grid.Column="1" Classes="GridCell">
+            <mwt:SanabiColumnCell Column="Time" Grid.Column="1" Classes="GridCell">
               <TextBlock Text="{loc:Loc tab-servers-table-round-time}" Classes="SubText Center" />
-            </Border>
-            <Border Grid.Column="2" Classes="GridCell">
+            </mwt:SanabiColumnCell>
+            <mwt:SanabiColumnCell Column="Status" Grid.Column="2" Classes="GridCell">
               <TextBlock Text="{loc:Loc tab-servers-table-players}" Classes="SubText Center" />
-            </Border>
-            <Border Grid.Column="3" Classes="GridCell">
+            </mwt:SanabiColumnCell>
+            <mwt:SanabiColumnCell Column="Connect" Grid.Column="3" Classes="GridCell">
               <TextBlock Text="" Classes="SubText Center" />
-            </Border>
+            </mwt:SanabiColumnCell>
           </Grid>
 
           <Panel DockPanel.Dock="Top" Classes="ScrollViewerSep" IsVisible="{TemplateBinding ShowHeader}" />
@@ -85,7 +85,8 @@
                 </StackPanel>
 
                 <Grid RowDefinitions="Auto,Auto,Auto">
-                  <ItemsControl Grid.Column="0" Grid.Row="0" ItemsSource="{TemplateBinding List}" Classes="ServerList" />
+                  <mwt:SanabiServerRows Grid.Column="0" Grid.Row="0" ItemsSource="{TemplateBinding List}" Classes="ServerList"
+                                        IsEnabled="{TemplateBinding IsListCurrent}" />
                   <TextBlock Grid.Column="0" Grid.Row="1" IsVisible="{TemplateBinding ListText,Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                              TextAlignment="Center"
                              VerticalAlignment="Center"
@@ -98,10 +99,28 @@
                 </Grid>
               </DockPanel>
             </ScrollViewer>
-            <StackPanel Orientation="Vertical" VerticalAlignment="Center" />
+            <Viewbox IsVisible="{TemplateBinding IsListCurrent, Converter={x:Static BoolConverters.Not}}"
+                     IsHitTestVisible="False" Classes="DungSpinnerBox">
+              <views:DungSpinner IsVisible="{TemplateBinding IsListCurrent, Converter={x:Static BoolConverters.Not}}" />
+            </Viewbox>
           </Panel>
         </DockPanel>
       </ControlTemplate>
+    </Setter>
+  </Style>
+
+  <Style Selector="ItemsControl.ServerList:disabled">
+    <Setter Property="Opacity" Value="0.4" />
+  </Style>
+
+  <!-- Only creates the rows in view.
+       Footprint: not for favorites. A row out of view isn't listening, so an open favorite would no longer ask its server
+       for /info after a refresh, which vanilla always does. Hub servers never owe a request while out of view. -->
+  <Style Selector="mwt|ServerList.Virtualized /template/ ItemsControl.ServerList">
+    <Setter Property="ItemsPanel">
+      <ItemsPanelTemplate>
+        <VirtualizingStackPanel />
+      </ItemsPanelTemplate>
     </Setter>
   </Style>
 </Styles>
