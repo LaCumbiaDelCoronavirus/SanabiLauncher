@@ -41,6 +41,11 @@ internal sealed class FakeSocks5Server : IAsyncDisposable
     public Func<Stream, Task>? OnTunnel { get; init; }
 
     /// <summary>
+    ///     While set, a new connection is answered only once the task is done: holds a health check open.
+    /// </summary>
+    public volatile Task Hold;
+
+    /// <summary>
     ///     When set, success replies use a domain BND.ADDR instead of an IP. Used to verify that domain replies
     ///         never trigger a local DNS lookup.
     /// </summary>
@@ -99,6 +104,9 @@ internal sealed class FakeSocks5Server : IAsyncDisposable
         {
             var stream = client.GetStream();
             var cancel = _cancel.Token;
+
+            if (Hold is { } hold)
+                await hold.WaitAsync(cancel);
 
             var greeting = await ReadAsync(stream, 2, cancel);
             var methods = await ReadAsync(stream, greeting[1], cancel);

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
@@ -27,6 +28,12 @@ public interface ISanabiProxyGate
     /// </summary>
     /// <param name="route">How the failed request travelled. Not necessarily through the profile in use.</param>
     void ReportPossibleFailure(SanabiLauncherRoute route);
+
+    /// <summary>
+    ///     The route's proxy refused the login while opening a tunnel. Its health check can't see that, as it only
+    ///         talks to the proxy's port.
+    /// </summary>
+    void ReportLoginRejected(SanabiLauncherRoute route, string reason);
 }
 
 /// <summary>
@@ -50,8 +57,8 @@ public sealed record SanabiRouteIdentity(string? Fingerprint);
 /// </summary>
 public sealed class SanabiProxyBlockedException : HttpRequestException
 {
-    public SanabiProxyBlockedException(string profileName, string? reason)
-        : base($"Connection blocked: proxy profile '{profileName}' is not working{(reason is { } ? $" ({reason})" : "")}.")
+    public SanabiProxyBlockedException(string profileName, string? reason, Exception? inner = null)
+        : base($"Connection blocked: proxy profile '{profileName}' is not working{(reason is { } ? $" ({reason})" : "")}.", inner)
     {
     }
 }
@@ -109,9 +116,9 @@ internal sealed class SanabiProxyGuardHandler(
         {
             return await pool.SendAsync(request, cancellationToken).ConfigureAwait(false);
         }
-        catch (HttpRequestException e) when (IsPossibleProxyFailure(route, e))
+        catch (HttpRequestException e) when (route.Proxy is { } proxy)
         {
-            gate.ReportPossibleFailure(route);
+            ReportProxyFailure(route, proxy, e);
             throw;
         }
     }
@@ -125,9 +132,9 @@ internal sealed class SanabiProxyGuardHandler(
         {
             return pool.Send(request, cancellationToken);
         }
-        catch (HttpRequestException e) when (IsPossibleProxyFailure(route, e))
+        catch (HttpRequestException e) when (route.Proxy is { } proxy)
         {
-            gate.ReportPossibleFailure(route);
+            ReportProxyFailure(route, proxy, e);
             throw;
         }
     }
@@ -165,9 +172,26 @@ internal sealed class SanabiProxyGuardHandler(
             throw new SanabiProxyBlockedException(proxy.DisplayString, SanabiProxyEndpoint.ResolvesTargetsLocallyReason);
     }
 
-    private static bool IsPossibleProxyFailure(SanabiLauncherRoute route, HttpRequestException e)
-        => route.Proxy != null &&
-           e.HttpRequestError is HttpRequestError.ProxyTunnelError or HttpRequestError.ConnectionError;
+    /// <summary>
+    ///     Tells the gate about a failed proxied request if the proxy may be at fault.
+    /// </summary>
+    /// <exception cref="SanabiProxyBlockedException">The proxy refused the login.</exception>
+    private void ReportProxyFailure(SanabiLauncherRoute route, SanabiProxyEndpoint proxy, HttpRequestException e)
+    {
+        // Only a 407 to the CONNECT counts, which .NET throws. A 407 *response* (plain http target) is left alone:
+        // the target server may have sent it, so it could switch off the user's proxy.
+        if (e is { HttpRequestError: HttpRequestError.ProxyTunnelError, StatusCode: HttpStatusCode.ProxyAuthenticationRequired })
+        {
+            var reason = proxy.HasCredentials
+                ? "the proxy rejected the username or password"
+                : "the proxy requires a username and password";
+            gate.ReportLoginRejected(route, reason);
+            throw new SanabiProxyBlockedException(proxy.DisplayString, reason, e);
+        }
+
+        if (e.HttpRequestError is HttpRequestError.ProxyTunnelError or HttpRequestError.ConnectionError)
+            gate.ReportPossibleFailure(route);
+    }
 
     protected override void Dispose(bool disposing)
     {

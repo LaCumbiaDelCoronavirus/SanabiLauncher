@@ -174,9 +174,34 @@ public sealed partial class SanabiProxyManager : ISanabiProxyGate
     }
 
     /// <summary>
-    ///     Re-probes the active profile now.
+    ///     Fails the profile in use if the route went through its launcher proxy. It stays failed until
+    ///         <see cref="Recheck"/> or a new session, whatever its health checks say. Other profiles have no session:
+    ///         their next request simply tries again.
     /// </summary>
-    public void Recheck() => SessionInUse?.WakeUp();
+    public void ReportLoginRejected(SanabiLauncherRoute route, string reason)
+    {
+        if (SessionInUse is not { } session || !ReferenceEquals(session.Profile.Launcher, route.Proxy))
+            return;
+
+        var error = $"Launcher proxy: {reason}";
+        if (!session.RejectLogin(error))
+            return;
+
+        Log.Warning("Proxy profile '{Name}' is not working; all connections blocked: {Error}", session.Profile.Name, error);
+        RaiseChanged();
+    }
+
+    /// <summary>
+    ///     Re-probes the active profile now, and forgets a rejected login.
+    /// </summary>
+    public void Recheck()
+    {
+        if (SessionInUse is not { } session)
+            return;
+
+        session.ForgetRejectedLogin();
+        session.WakeUp();
+    }
 
     /// <summary>
     ///     Uses <paramref name="profileId"/> (null for no proxy) for the active account, or for the logged-out
@@ -323,9 +348,8 @@ public sealed partial class SanabiProxyManager : ISanabiProxyGate
                 return;
 
             var previous = session.State;
-            session.Error = error;
             session.LastChecked = DateTime.Now;
-            session.State = error == null ? SanabiProxyState.Working : SanabiProxyState.Failed;
+            error = session.SetVerdict(error);
             session.IsChecking = false;
             session.FirstVerdict.TrySetResult();
 
@@ -390,50 +414,4 @@ public sealed partial class SanabiProxyManager : ISanabiProxyGate
     /// <param name="Session">The profile in use, or null to connect directly.</param>
     /// <param name="Fingerprint">The launcher fingerprint to send, or null if none may be sent.</param>
     private sealed record IdentityInUse(Session? Session, string? Fingerprint);
-
-    /// <summary>
-    ///     Monitoring state for one in-use profile. A new one is made whenever the in-use profile changes, so a
-    ///         stale check can never mark a different profile as working.
-    /// </summary>
-    private sealed class Session(SanabiProxyProfile profile)
-    {
-        public SanabiProxyProfile Profile { get; } = profile;
-        public CancellationTokenSource Cancel { get; } = new();
-        public TaskCompletionSource FirstVerdict { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public SemaphoreSlim Wake { get; } = new(0, 1);
-
-        public volatile SanabiProxyState State = SanabiProxyState.Checking;
-        public volatile string? Error;
-        public volatile bool IsChecking;
-        public DateTime? LastChecked;
-
-        public void ThrowIfNotWorking()
-        {
-            if (State != SanabiProxyState.Working)
-                throw new SanabiProxyBlockedException(Profile.Name, Error);
-        }
-
-        public void WakeUp()
-        {
-            // Coalesce: one pending wake-up is as good as many.
-            if (Wake.CurrentCount == 0)
-            {
-                try
-                {
-                    Wake.Release();
-                }
-                catch (SemaphoreFullException)
-                {
-                }
-            }
-        }
-
-        public void Stop()
-        {
-            Cancel.Cancel();
-
-            // Anyone still waiting on this session's verdict re-reads the new session instead.
-            FirstVerdict.TrySetResult();
-        }
-    }
 }
