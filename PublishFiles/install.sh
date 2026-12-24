@@ -20,12 +20,12 @@ esac
 
 # There is one fixed location, so that nothing else ever ends up being deleted. To keep the launcher somewhere else,
 # run SS14.Launcher from the extracted zip, or make this a symlink.
-LINK="$DATA_HOME/SanabiLauncher"
+LINK="$DATA_HOME/SS14.Launcher"
 DEST=$(readlink -m "$LINK")
 STAGING="$DEST.new"
 OLD="$DEST.old"
 DESKTOP_FILE="$DATA_HOME/applications/sanabi-launcher.desktop"
-MARKER=".sanabi-install"
+MARKER=".install-marker"
 # Everything publish.py puts in the Linux zip. Only these are copied, as the zip may have been extracted into a
 # folder that holds other things, like Downloads.
 PACKAGE="SS14.Launcher install.sh icon.png bin_x64 bin_arm64 dotnet_x64 dotnet_arm64"
