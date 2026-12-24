@@ -211,10 +211,13 @@ tab-proxy-error-credentials-too-long = { $which } proxy: the username and passwo
 ## Strings for the proxy banner shown above the header while a proxy profile is in use
 
 proxy-banner-profile = Proxy: { $name }
+proxy-banner-login-profile = Proxy for this login: { $name }
+proxy-banner-login-direct = This login uses no proxy
 proxy-banner-details = Launcher: { $launcher }   ·   Game: { $game }
 proxy-banner-direct = direct
 proxy-banner-status-working = working
 proxy-banner-status-checking = checking…
+proxy-banner-status-login = checked when you log in
 proxy-banner-status-failed = NOT WORKING, all connections blocked
 proxy-banner-tooltip = Click to manage proxy profiles.
 
@@ -278,3 +281,6 @@ tab-home-open-file-error-title = Could not open the file
 tab-home-open-file-error-not-logged-in = Log in to run a replay or content bundle.
 tab-home-open-file-error-connecting = Finish or cancel the current connection before opening a file.
 tab-home-open-file-error-not-zip = This is not a replay or content bundle. Choose a .zip file.
+
+login-login-email-hint = If you've already added this account, log in with its username instead, so its own proxy and fingerprint are used.
+login-forgot-custom-server = This account's auth server isn't the official one. Reset the password on that server's website.

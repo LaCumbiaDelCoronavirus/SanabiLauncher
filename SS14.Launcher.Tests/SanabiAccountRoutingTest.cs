@@ -30,7 +30,7 @@ namespace SS14.Launcher.Tests;
 /// </summary>
 [TestFixture]
 [NonParallelizable] // Uses settings.db, the localization manager and LazySanabiConfig.
-public sealed class SanabiAccountRoutingTest
+public sealed partial class SanabiAccountRoutingTest
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
 

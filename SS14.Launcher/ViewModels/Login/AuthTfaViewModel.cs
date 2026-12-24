@@ -18,6 +18,8 @@ public sealed class AuthTfaViewModel : BaseLoginViewModel
 
     [Reactive] public bool IsInputValid { get; private set; }
 
+    public override Guid? LoginAccountId => _request.StoredAccountId ?? _request.UserId;
+
     public AuthTfaViewModel(
         MainWindowLoginViewModel parentVm,
         AuthApi.AuthenticateRequest request,

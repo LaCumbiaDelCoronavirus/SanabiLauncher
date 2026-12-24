@@ -309,10 +309,13 @@ tab-proxy-error-credentials-too-long = Прокси ({ $which }): имя пол�
 ## Strings for the proxy banner shown above the header while a proxy profile is in use
 
 proxy-banner-profile = Прокси: { $name }
+proxy-banner-login-profile = Прокси для этого входа: { $name }
+proxy-banner-login-direct = Этот вход не использует прокси
 proxy-banner-details = Лаунчер: { $launcher }   ·   Игра: { $game }
 proxy-banner-direct = напрямую
 proxy-banner-status-working = работает
 proxy-banner-status-checking = проверка…
+proxy-banner-status-login = проверяется при входе
 proxy-banner-status-failed = НЕ РАБОТАЕТ, все подключения заблокированы
 proxy-banner-tooltip = Нажмите, чтобы управлять профилями прокси.
 
@@ -376,3 +379,6 @@ tab-home-open-file-error-title = Не удалось открыть файл
 tab-home-open-file-error-not-logged-in = Войдите в аккаунт, чтобы запустить повтор или пакет контента.
 tab-home-open-file-error-connecting = Дождитесь окончания текущего подключения или отмените его, прежде чем открывать файл.
 tab-home-open-file-error-not-zip = Это не повтор и не пакет контента. Выберите файл .zip.
+
+login-login-email-hint = Если этот аккаунт уже добавлен, войдите по имени пользователя, чтобы использовались его прокси и отпечаток.
+login-forgot-custom-server = Сервер авторизации этого аккаунта не является официальным. Сбросьте пароль на сайте этого сервера.

@@ -217,6 +217,25 @@ public sealed class SanabiAuthApiTest
             Does.Contain("Command=\"{Binding ForgotPasswordPressed}\""));
     }
 
+    [TestCase("https://auth.spacestation14.com/", true)]
+    [TestCase("https://auth.fallback.spacestation14.com/", true)]
+    [TestCase("https://AUTH.spacestation14.com:443", true)]
+    [TestCase("https://auth.example.invalid/", false)]
+    public void PasswordsAreResetOnTheWebsiteForTheOfficialServerOnly(string authServer, bool official)
+    {
+        var api = new AuthApi(new HttpClient(new SanabiRecordingHttpHandler(_ => Json("{}"))), null!);
+        var account = new LoginManager.ActiveLoginData(new LoginInfo { Username = "user" });
+        account.SupportedAuthServers = [Server(authServer)];
+        var opened = new List<string>();
+        var viewModel = new ExpiredLoginViewModel(null!, null!, api, new LoginManager(new DataManager(), api), account)
+            { OpenUri = opened.Add };
+
+        viewModel.ForgotPasswordPressed();
+
+        Assert.That(viewModel.CanResetPassword, Is.EqualTo(official));
+        Assert.That(opened, Has.Count.EqualTo(official ? 1 : 0));
+    }
+
     private static string SourceDirectory([CallerFilePath] string path = "") => Path.GetDirectoryName(path)!;
 
     private static (BaseLoginViewModel, Action Submit) Screen(string name, AuthApi api, string url)

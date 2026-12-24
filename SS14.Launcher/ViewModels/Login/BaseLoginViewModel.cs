@@ -24,9 +24,23 @@ public abstract class BaseLoginViewModel : ViewModelBase, IErrorOverlayOwner
     internal Action<string> OpenUri { get; init; } = Helpers.OpenUri;
 
     /// <summary>
+    ///     The stored account this screen logs in to, if it is one. Its requests use that account's own proxy profile.
+    /// </summary>
+    public virtual Guid? LoginAccountId => null;
+
+    /// <summary>
+    ///     Whether the password can be reset on the official website, i.e. the auth server is the official one.
+    /// </summary>
+    public virtual bool CanResetPassword => true;
+
+    /// <summary>
     ///     As in vanilla, a password is reset on the website: nothing is sent from here.
     /// </summary>
-    public void ForgotPasswordPressed() => OpenUri(ConfigConstants.AccountForgotPasswordUrl);
+    public void ForgotPasswordPressed()
+    {
+        if (CanResetPassword)
+            OpenUri(ConfigConstants.AccountForgotPasswordUrl);
+    }
 
     public virtual void Activated()
     {
