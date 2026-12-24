@@ -1,1 +1,5 @@
 * text=auto
+
+# Shell scripts that are shipped to Linux and macOS as they are
+*.sh text eol=lf
+PublishFiles/** text=auto eol=lf

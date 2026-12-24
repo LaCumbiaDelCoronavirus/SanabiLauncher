@@ -115,7 +115,9 @@ def publish_linux(x64_only: bool):
         shutil.copytree(f"SS14.Loader/bin/Release/{TFM}/linux-arm64/publish", "bin/publish/Linux/bin_arm64/loader", dirs_exist_ok=True)
 
     shutil.copyfile("PublishFiles/SS14.Launcher", "bin/publish/Linux/SS14.Launcher")
-    shutil.copyfile("PublishFiles/SS14.desktop", "bin/publish/Linux/SS14.desktop")
+    # install.sh only copies what its PACKAGE list names: add any new top-level file or folder there too.
+    shutil.copyfile("PublishFiles/install.sh", "bin/publish/Linux/install.sh")
+    shutil.copyfile("Assets/readme/sanabi-launcher-logo.png", "bin/publish/Linux/icon.png")
 
     make_unix_zip("SanabiLauncher_Linux.zip", "bin/publish/Linux")
 
@@ -152,7 +154,11 @@ def is_unix_executable(rel_path: str) -> bool:
     if ".app/Contents/MacOS/" in rel_path:
         return True
 
-    # Extensionless files (dotnet host, apphosts, launcher script) and shell scripts.
+    # The apphosts and the Linux launcher script have a dot in their name without it being an extension.
+    if name in ("SS14.Launcher", "SS14.Loader"):
+        return True
+
+    # Extensionless files (dotnet host) and shell scripts.
     return "." not in name or name.endswith(".sh")
 
 def make_unix_zip(zip_path: str, root: str):

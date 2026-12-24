@@ -46,10 +46,85 @@ Settings shown as a `CVarName` live in the launcher's config DB (`settings.db`);
 
 # Installation Guide
 
-1. [Head to the installation link](https://github.com/LaCumbiaDelCoronavirus/SanabiLauncher/releases/latest)
-2. Download .zip corresponding to your system
-3. Extract downloaded .zip somewhere convenient - you will need to access the executable in it. Create a desktop shortcut or something.
-4. Open the executable that is extracted. You are done.
+Download the zip for your system from the [latest release](https://github.com/LaCumbiaDelCoronavirus/SanabiLauncher/releases/latest). The .NET runtime is included, so you don't need to install it.
+
+| System | File |
+| --- | --- |
+| Windows (64-bit x86) | `SanabiLauncher_Windows.zip` |
+| Linux (x86_64 or ARM64) | `SanabiLauncher_Linux.zip` |
+| macOS (Apple Silicon or Intel) | `SanabiLauncher_macOS.zip` |
+
+**Check the download (recommended).** The release page shows a `sha256:` value next to each file. Compare it with the one for your copy; if they differ, delete the file and download it again.
+
+- Windows (PowerShell): `Get-FileHash .\SanabiLauncher_Windows.zip`
+- Linux: `sha256sum SanabiLauncher_Linux.zip`
+- macOS: `shasum -a 256 SanabiLauncher_macOS.zip`
+
+### Windows
+
+1. Right-click the zip and choose **Extract All**. Don't run anything from inside the zip.
+2. Use a folder you can write to, such as `%LOCALAPPDATA%\Programs\SanabiLauncher`, not `Program Files`.
+3. Run `SanabiLauncher.exe`. To get a shortcut, right-click it and choose **Send to > Desktop**.
+
+The executable isn't code-signed, so SmartScreen may warn you. After checking the hash, choose **More info > Run anyway**. If nothing opens, run `console.bat` in the same folder to see the error.
+
+### Linux
+
+```sh
+unzip SanabiLauncher_Linux.zip -d SanabiLauncher-download
+sh SanabiLauncher-download/install.sh
+```
+
+This installs to `~/.local/share/SanabiLauncher` and adds SanabiLauncher to your application menu; you can then delete the zip and the extracted folder. To run it without installing, use `./SS14.Launcher` in the extracted folder.
+
+The launcher uses your system's graphics, font and ICU libraries, which desktop distributions normally have. If it doesn't open, run `~/.local/share/SanabiLauncher/SS14.Launcher` in a terminal to see which one is missing.
+
+**Older releases:** if the zip has no `install.sh`, the install, update and uninstall steps for Linux here don't apply to it. Extract it, then in the extracted folder run:
+
+```sh
+chmod +x SS14.Launcher bin_*/SS14.Launcher bin_*/loader/SS14.Loader
+./SS14.Launcher
+```
+
+On NixOS (x86_64, Nix 2.27 or newer), use the flake instead: `nix run github:LaCumbiaDelCoronavirus/SanabiLauncher`.
+
+### macOS
+
+1. Extract the zip and drag `SanabiLauncher.app` into **Applications**.
+2. The app isn't notarized, so macOS may refuse to open it or call it damaged. After checking the hash, run `xattr -dr com.apple.quarantine /Applications/SanabiLauncher.app` in Terminal, then open it.
+
+### Updating
+
+Close the launcher and the game first.
+
+- **Windows:** delete the old program folder, then extract the new zip. Don't extract over the old one, as stale files can be left behind.
+- **Linux:** extract the new zip into an empty folder and run its `install.sh`. This replaces the whole install directory, including any files you added to it.
+- **macOS:** replace the app in **Applications**, then repeat the `xattr` command.
+
+Your accounts, settings and mods are stored separately and survive updates.
+
+### Uninstalling
+
+Delete the program folder (Windows) or the app (macOS). On Linux, run `sh ~/.local/share/SanabiLauncher/install.sh --uninstall`.
+
+Accounts, settings and mods stay in the data directory, which is **shared with the vanilla SS14.Launcher**, so deleting it affects both:
+
+- Windows: `%APPDATA%\Space Station 14\launcher` and `%LOCALAPPDATA%\Space Station 14\launcher`
+- Linux: `~/.local/share/Space Station 14/launcher`
+- macOS: `~/Library/Application Support/Space Station 14/launcher`
+
+### Building from source
+
+You need Git and the .NET 10 SDK.
+
+```sh
+git clone --recurse-submodules https://github.com/LaCumbiaDelCoronavirus/SanabiLauncher.git
+cd SanabiLauncher
+dotnet build
+dotnet run --project SS14.Launcher
+```
+
+In an existing clone, run `git submodule update --init --recursive` if the build can't find `Robust.LoaderApi`.
 
 # Development
 
@@ -57,7 +132,7 @@ TODO:
 - [ ] API for mods to evade screengrabbing measures
 - [x] Test whether windowed-borderless mode actually works on linux
 - - Tested: it doesn't work
-  - **LINUX GODS**: Try downloading SDL3 library (`sudo apt install libsdl3-dev`, etc.) *into* the launcher directory OR making a symlink to an existing instance of SDL3 in the launcher folder. Launcher folder may be where you installed it, maybe there but `/bin`, who knows.
+  - **LINUX GODS**: Try downloading SDL3 library (`sudo apt install libsdl3-dev`, etc.) *into* the launcher directory OR making a symlink to an existing instance of SDL3 in the launcher folder. Launcher folder may be where you installed it, maybe there but `/bin`, who knows. Updating replaces that folder, so redo this afterwards.
 
 Features include:
 - Patchloader, with mod template here https://github.com/LaCumbiaDelCoronavirus/TemplateSanabiMod
