@@ -28,6 +28,12 @@ jobs:
       run: dotnet restore
     - name: Build
       run: dotnet build --configuration Release --no-restore
+    - name: Allow sandboxes
+      # For SanabiGameSandboxTest. Ubuntu only lets programs it knows create user namespaces.
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y bubblewrap
+        sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
     - name: SS14.Launcher.Tests
       run: dotnet test SS14.Launcher.Tests/SS14.Launcher.Tests.csproj -v n
     - name: SS14.Launcher.UiTests

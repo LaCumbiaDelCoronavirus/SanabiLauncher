@@ -32,6 +32,12 @@ public static partial class SanabiCVars
     public static readonly CVarDef<bool> AllowHwid = CVarDef.Create("AllowHwid", true);
 
     /// <summary>
+    ///     Run the game in a sandbox of the operating system, without access to the user's files or network? Only on
+    ///         Linux. The game isn't started at all if that fails. See <c>SanabiGameSandbox</c> in the launcher.
+    /// </summary>
+    public static readonly CVarDef<bool> SandboxGame = CVarDef.Create("SandboxGame", false);
+
+    /// <summary>
     ///     Should the launcher start on the login menu
     ///         (where no external API has yet been queried) or on the homepage
     ///         (where hub API is likely to be queried)? Turning this on can help against detection

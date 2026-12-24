@@ -356,6 +356,7 @@ public partial class Connector : ReactiveObject
             ? await StartGameRelayAsync(gameProxy, connectAddress, cancel)
             : null;
 
+        var serverAddress = connectAddress;
         if (relay != null)
         {
             // The game only ever learns the relay's loopback address, so it has no direct route to the server.
@@ -363,6 +364,9 @@ public partial class Connector : ReactiveObject
         }
 
         using var session = new ClientSession();
+        if (serverAddress != null && _cfg.GetCVar(SanabiCVars.SandboxGame))
+            connectAddress = session.RouteThroughSandbox(serverAddress, parsedAddr, relay);
+
         var clientProc = await ConnectLaunchClient(launchInfo, info, buildInfo, connectAddress, parsedAddr, contentBundle, gameProxy, session);
         SanabiClientFailure? failure = null;
 
@@ -813,6 +817,9 @@ public partial class Connector : ReactiveObject
 
         Log.Debug("Launch command: {LaunchCommand}", commandBuilder.ToString());
 
+        if (_cfg.GetCVar(SanabiCVars.SandboxGame))
+            gameProxy = await EnterSandboxAsync(startInfo, session, gameProxy);
+
         StartClientPipes(session, gameProxy, patchRunLevelOverride);
 
         var process = Process.Start(startInfo);
@@ -821,6 +828,7 @@ public partial class Connector : ReactiveObject
         {
             Log.Debug("Setting up manual-pipe logging for new client with PID {pid}.", process.Id);
             CaptureClientOutput(session, process);
+            session.Sandbox?.RegisterClient(process, launchInfo.Version);
         }
 
         return process;

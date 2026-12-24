@@ -227,6 +227,10 @@ tab-sanabi-regenerate-seed = Сгенерировать новый seed акка
 # Strings for the "Sanabi" tab
 tab-sanabi-heading-misc = Разное
 # Strings for the "Sanabi" tab
+tab-sanabi-sandbox-game = Запускать игру в песочнице (экспериментально)
+# Strings for the "Sanabi" tab
+tab-sanabi-sandbox-game-desc = Не даёт игре доступа к вашим файлам, другим программам и локальной сети, даже если её взломает сервер. Нужны Wayland и пакет «bubblewrap»; без них игра не запустится. В песочнице нет звука, не открываются ссылки, серверы не могут перенаправить вас на другой сервер, а закрытие лаунчера закрывает игру.
+# Strings for the "Sanabi" tab
 tab-sanabi-start-on-login-menu = Запускать лаунчер на экране входа
 # Strings for the "Sanabi" tab
 tab-sanabi-start-on-login-menu-desc = Должен ли лаунчер запускаться на экране входа (где ещё не был опрошен внешний API) или на главной странице (где, скорее всего, будет опрошен API хаба). Бесполезно в 98% случаев.

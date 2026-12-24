@@ -206,6 +206,17 @@
 
         <CheckBox VerticalAlignment="Center"
                   Margin="4"
+                  IsVisible="{Binding CanSandboxGame}"
+                  IsChecked="{Binding SandboxGame}"
+                  Content="{loc:Loc tab-sanabi-sandbox-game}"/>
+        <TextBlock VerticalAlignment="Center"
+                   TextWrapping="Wrap"
+                   IsVisible="{Binding CanSandboxGame}"
+                   Text="{loc:Loc tab-sanabi-sandbox-game-desc}"
+                   Margin="8"/>
+
+        <CheckBox VerticalAlignment="Center"
+                  Margin="4"
                   IsChecked="{Binding StartOnLoginMenu}"
                   Content="{loc:Loc tab-sanabi-start-on-login-menu}"/>
         <TextBlock VerticalAlignment="Center"

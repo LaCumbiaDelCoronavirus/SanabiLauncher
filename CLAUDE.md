@@ -120,6 +120,27 @@ Never add a code path that falls back to a direct connection when a proxy is dow
 - **Game HTTP** — `SanabiConfig.GameProxy` → `SanabiGameProxy.Apply` sets `HttpClient.DefaultProxy` in the game
   process before the engine starts (the engine's `HttpClientHolder` leaves `Proxy` unset, so it inherits this).
 
+### Game sandbox (Linux)
+
+With `SanabiCVars.SandboxGame` on (off by default), the game runs in a bubblewrap sandbox, because servers have repeatedly
+found ways out of the engine's own one. What it protects is the user's computer: files, other programs, local network. The
+code is in `SS14.Launcher/Models/SanabiSandbox/`, launcher process only.
+- **Fail closed**: whatever can't be set up throws `SanabiSandboxException` and the game doesn't start. Never fall back to
+  starting it without the sandbox.
+- **Everything is denied unless listed.** If the game needs another file, add that one in `SanabiGameSandbox.AddMounts`, not
+  its folder. Writable mounts are for data only: never something that is run or loaded without the sandbox, like mods.
+- **Processes**: launcher → `bwrap` (empty network) → the launcher's own executable as `SanabiSandboxHost` → `bwrap`
+  (everything else) → loader. The host forwards the game's loopback traffic over Unix sockets to `SanabiSandboxNetwork` in
+  the launcher, which only lets it reach the game server and the auth server, through the game proxy if there is one. A
+  server must not be able to name an address on the local network. No launcher means no network, so the game closes with it.
+- **Wayland only**, and through a security context (`SanabiWaylandContext`), as desktops let normal clients type into other
+  windows or record the screen. X11 can't be made safe.
+- **No sound yet**: PipeWire's and PulseAudio's sockets also allow recording. OpenAL gets its silent device, since the engine
+  crashes without any.
+
+`SanabiGameSandboxTest` tries to get out with shell scripts. The engine isn't in there, so after changing what the game can
+see, also start a real server's content in the sandbox.
+
 ### Footprint
 
 For privacy, what SS14 infrastructure can see of the launcher should match the vanilla launcher: the official services

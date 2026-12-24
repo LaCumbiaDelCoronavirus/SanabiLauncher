@@ -103,6 +103,21 @@ public static class HappyEyeballsHttp
         }
     }
 
+    /// <summary>
+    ///     Connects to whichever of the addresses answers first, for connections that aren't HTTP of the launcher's own.
+    /// </summary>
+    internal static async Task<Socket> SanabiConnectAsync(IPAddress[] addresses, int port, CancellationToken cancel)
+    {
+        var ips = SortInterleaved(addresses);
+        var (socket, _) = await ParallelTask(
+            ips.Length,
+            (i, attemptCancel) => AttemptConnection(i, ips[i], port, attemptCancel),
+            TimeSpan.FromMilliseconds(ConnectionAttemptDelay),
+            cancel);
+
+        return socket;
+    }
+
     /// <returns>Notnull value, if it actually worked. Returns a null task if we couldn't connect.</returns>
     private static async Task<Socket> AttemptConnection(
         int index,
