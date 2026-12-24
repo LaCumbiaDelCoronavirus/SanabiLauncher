@@ -126,7 +126,8 @@ With `SanabiCVars.SandboxGame` on (off by default), the game runs in a bubblewra
 found ways out of the engine's own one. What it protects is the user's computer: files, other programs, local network. The
 code is in `SS14.Launcher/Models/SanabiSandbox/`, launcher process only.
 - **Fail closed**: whatever can't be set up throws `SanabiSandboxException` and the game doesn't start. Never fall back to
-  starting it without the sandbox.
+  starting it without the sandbox. The settings show the same checks (`SanabiSandboxCheck`) when the option is turned on. The
+  check nests two sandboxes like the game's, as Ubuntu's AppArmor rules for bubblewrap only allow the outer one.
 - **Everything is denied unless listed.** If the game needs another file, add that one in `SanabiGameSandbox.AddMounts`, not
   its folder. Writable mounts are for data only: never something that is run or loaded without the sandbox, like mods.
 - **Processes**: launcher → `bwrap` (empty network) → the launcher's own executable as `SanabiSandboxHost` → `bwrap`

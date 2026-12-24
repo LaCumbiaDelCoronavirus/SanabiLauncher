@@ -38,9 +38,6 @@ internal sealed class SanabiGameSandbox : IDisposable
     private const string GameWaylandDisplay = "wayland-0";
     private const int HardwareIdLength = 32;
 
-    // --disable-userns was added in it.
-    private static readonly Version MinimumBubblewrapVersion = new(0, 8, 0);
-
     private static readonly string[] EnvironmentNames =
     [
         "HOME", "LANG", "LANGUAGE", "TZ", "XMODIFIERS", "HARMONY_DEBUG",
@@ -116,17 +113,12 @@ internal sealed class SanabiGameSandbox : IDisposable
         if (!OperatingSystem.IsLinux())
             throw new SanabiSandboxException("The game can only be sandboxed on Linux.");
 
-        var bubblewrap = await FindBubblewrapAsync(cancel);
+        var bubblewrap = await SanabiSandboxCheck.FindBubblewrapAsync(cancel: cancel);
         var filter = SanabiSandboxSeccomp.Build(RuntimeInformation.ProcessArchitecture);
         compositorSocket ??= SanabiWaylandContext.FindCompositorSocket();
 
-        // The runtime directory only exists in memory, which is where a file with a login token belongs.
-        var runtimeDirectory = Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR");
-        if (string.IsNullOrEmpty(runtimeDirectory) || !Directory.Exists(runtimeDirectory))
-            throw new SanabiSandboxException("The sandbox needs XDG_RUNTIME_DIR to be set.");
-
-        var directory = Path.Combine(runtimeDirectory, Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var runtimeDirectory = SanabiSandboxCheck.GetRuntimeDirectory();
+        var directory = SanabiSandboxCheck.CreateDirectory(runtimeDirectory);
         var sandbox = new SanabiGameSandbox(directory);
 
         try
@@ -206,42 +198,6 @@ internal sealed class SanabiGameSandbox : IDisposable
         }.ConnectionString);
         _content.Open();
         _content.ExecuteScalar<long>("SELECT COUNT(*) FROM sqlite_master");
-    }
-
-    private static async Task<string> FindBubblewrapAsync(CancellationToken cancel)
-    {
-        var path = (Environment.GetEnvironmentVariable("PATH") ?? "")
-            .Split(':', StringSplitOptions.RemoveEmptyEntries)
-            .Append("/usr/bin")
-            .Select(directory => Path.Combine(directory, "bwrap"))
-            .FirstOrDefault(File.Exists);
-
-        if (path == null)
-            throw new SanabiSandboxException("The sandbox needs bubblewrap. Install the \"bubblewrap\" package of your distribution.");
-
-        // "bubblewrap 0.13.1"
-        var (_, output) = await RunAsync(path, ["--version"], cancel);
-        if (!Version.TryParse(output.Trim().Split(' ')[^1], out var version) || version < MinimumBubblewrapVersion)
-            throw new SanabiSandboxException($"The sandbox needs bubblewrap {MinimumBubblewrapVersion} or newer, but found \"{output.Trim()}\".");
-
-        var (exitCode, error) = await RunAsync(path, ["--unshare-user", "--unshare-net", "--dev-bind", "/", "/", "true"], cancel);
-        if (exitCode != 0)
-            throw new SanabiSandboxException($"This system doesn't let bubblewrap create sandboxes: {error.Trim()}");
-
-        return path;
-    }
-
-    private static async Task<(int ExitCode, string Output)> RunAsync(string path, string[] arguments, CancellationToken cancel)
-    {
-        using var process = Process.Start(new ProcessStartInfo(path, arguments)
-        {
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-        })!;
-        var output = process.StandardOutput.ReadToEndAsync(cancel);
-        var error = process.StandardError.ReadToEndAsync(cancel);
-        await process.WaitForExitAsync(cancel);
-        return (process.ExitCode, await output + await error);
     }
 
     private List<string> BuildArguments(

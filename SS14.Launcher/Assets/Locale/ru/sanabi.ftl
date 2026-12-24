@@ -241,6 +241,24 @@ tab-sanabi-sandbox-game = Запускать игру в песочнице (э�
 # Strings for the "Sanabi" tab
 tab-sanabi-sandbox-game-desc = Не даёт игре доступа к вашим файлам, другим программам и локальной сети, даже если её взломает сервер. Нужны Wayland и пакет «bubblewrap»; без них игра не запустится. Игра может воспроизводить звук, но не использовать микрофон, и спрашивает перед открытием ссылок. Если закрыть лаунчер, он продолжит работать скрытно, пока игра не завершится.
 # Strings for the "Sanabi" tab
+tab-sanabi-sandbox-copy = Копировать
+# Strings for the "Sanabi" tab
+tab-sanabi-sandbox-check-again = Проверить снова
+# Strings for the "Sanabi" tab
+tab-sanabi-sandbox-problem-missing-command = Игра не запустится: песочнице нужен «bubblewrap», а он не установлен. Выполните это в терминале и проверьте снова:
+# Strings for the "Sanabi" tab
+tab-sanabi-sandbox-problem-missing = Игра не запустится: песочнице нужен «bubblewrap», а он не установлен. Установите пакет с этим названием и проверьте снова.
+# Strings for the "Sanabi" tab
+tab-sanabi-sandbox-problem-outdated = Игра не запустится: ваша версия «bubblewrap» слишком старая, песочнице нужна 0.8.0 или новее. Обновите систему. Если версия всё равно останется старой, значит, в вашем выпуске дистрибутива нет более новой.
+# Strings for the "Sanabi" tab
+tab-sanabi-sandbox-problem-blocked = Игра не запустится: система не даёт «bubblewrap» создать песочницу. Он сообщает:
+# Strings for the "Sanabi" tab
+tab-sanabi-sandbox-problem-apparmor = Игра не запустится: песочницу блокируют правила AppArmor этой системы. Так по умолчанию делают Ubuntu 24.04 и новее, а также системы на её основе.
+# Strings for the "Sanabi" tab
+tab-sanabi-sandbox-problem-wayland = Игра не запустится: песочнице нужен сеанс Wayland. В X11 любая программа видит, что вы вводите в других. Возможно, Wayland можно выбрать на экране входа в систему.
+# Strings for the "Sanabi" tab
+tab-sanabi-sandbox-problem-other = Игра не запустится, потому что песочница здесь не работает:
+# Strings for the "Sanabi" tab
 tab-sanabi-start-on-login-menu = Запускать лаунчер на экране входа
 # Strings for the "Sanabi" tab
 tab-sanabi-start-on-login-menu-desc = Должен ли лаунчер запускаться на экране входа (где ещё не был опрошен внешний API) или на главной странице (где, скорее всего, будет опрошен API хаба). Бесполезно в 98% случаев.

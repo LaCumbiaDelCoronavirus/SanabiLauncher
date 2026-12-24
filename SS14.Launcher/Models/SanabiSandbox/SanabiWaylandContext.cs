@@ -91,7 +91,10 @@ internal sealed class SanabiWaylandContext : IDisposable
         }
 
         throw new SanabiSandboxException(
-            "The sandbox needs a Wayland session. On X11 every program can read what is typed into any other, so the game can't be isolated there.");
+            "The sandbox needs a Wayland session. On X11 every program can read what is typed into any other, so the game can't be isolated there.")
+        {
+            Problem = SanabiSandboxProblem.NoWayland,
+        };
     }
 
     /// <param name="compositorSocket">The compositor's normal socket.</param>
