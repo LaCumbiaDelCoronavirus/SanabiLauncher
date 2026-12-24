@@ -6,6 +6,7 @@ using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Linguini.Bundle.Builder;
 using NUnit.Framework;
@@ -78,25 +79,21 @@ public sealed class SanabiAuthApiTest
         AssertAttempted("register");
         Assert.That(register.Errors, Has.Length.EqualTo(1));
 
-        var forgot = await api.ForgotPasswordAsync("a@b.invalid", server);
-        AssertAttempted("forgot password");
-        Assert.That(forgot, readsBody ? Has.Length.EqualTo(1) : Is.Null);
-
         var resend = await api.ResendConfirmationAsync("a@b.invalid", server);
         AssertAttempted("resend confirmation");
         Assert.That(resend, readsBody ? Has.Length.EqualTo(1) : Is.Null);
 
-        Assert.ThrowsAsync<AuthApiException>(() => api.RefreshTokenAsync("token", server));
+        Assert.ThrowsAsync<AuthApiException>(() => api.RefreshTokenAsync("token", server, Guid.NewGuid()));
         AssertAttempted("refresh");
 
         if (readsBody)
-            Assert.ThrowsAsync<AuthApiException>(() => api.CheckTokenAsync("token", server));
+            Assert.ThrowsAsync<AuthApiException>(() => api.CheckTokenAsync("token", server, Guid.NewGuid()));
         else
-            Assert.That(await api.CheckTokenAsync("token", server), Is.True);
+            Assert.That(await api.CheckTokenAsync("token", server, Guid.NewGuid()), Is.True);
 
         AssertAttempted("check token");
 
-        Assert.DoesNotThrowAsync(() => api.LogoutTokenAsync("token", server));
+        Assert.DoesNotThrowAsync(() => api.LogoutTokenAsync("token", server, Guid.NewGuid()));
         AssertAttempted("logout");
     }
 
@@ -106,7 +103,7 @@ public sealed class SanabiAuthApiTest
         var handler = new SanabiRecordingHttpHandler(_ => Json("{}"));
         var api = new AuthApi(new HttpClient(handler), null!);
 
-        var errors = await api.ForgotPasswordAsync("a@b.invalid", Server("https://[unparsable/"));
+        var errors = await api.ResendConfirmationAsync("a@b.invalid", Server("https://[unparsable/"));
 
         Assert.That(errors, Is.EqualTo(new[] { "auth-error-connection" }));
     }
@@ -154,7 +151,7 @@ public sealed class SanabiAuthApiTest
         Assert.That(SanabiAuthManager.TryGetInfoFromUrl(typed, out _), Is.False);
     }
 
-    public static IEnumerable<string> Screens => ["login", "expired", "register", "confirm", "forgot", "resend"];
+    public static IEnumerable<string> Screens => ["login", "expired", "register", "confirm", "resend"];
 
     [TestCaseSource(nameof(Screens))]
     public void UnusableAuthUrlShowsAnErrorAndSendsNothing(string screen)
@@ -176,7 +173,6 @@ public sealed class SanabiAuthApiTest
     }
 
     // The screens that do not commit the config or log in afterwards, which needs a loaded launcher.
-    [TestCase("forgot", "api/auth/resetPassword")]
     [TestCase("resend", "api/auth/resendConfirmation")]
     public void TypedAuthUrlIsTrimmedAndUsed(string screen, string path)
     {
@@ -188,6 +184,40 @@ public sealed class SanabiAuthApiTest
         Assert.That(handler.Requests, Has.Count.EqualTo(1));
         Assert.That(handler.Requests[0].Uri.AbsoluteUri, Is.EqualTo(AuthUrl + path));
     }
+
+    [TestCase("login")]
+    [TestCase("expired")]
+    public void ForgotPasswordOpensTheWebsiteAndSendsNothing(string screen)
+    {
+        var handler = new SanabiRecordingHttpHandler(_ => Json("{}"));
+        var api = new AuthApi(new HttpClient(handler), null!);
+        var opened = new List<string>();
+        BaseLoginViewModel viewModel;
+        if (screen == "login")
+        {
+            viewModel = new LoginViewModel(null!, api, null!, null!) { OpenUri = opened.Add };
+        }
+        else
+        {
+            var account = new LoginManager.ActiveLoginData(new LoginInfo { Username = "user" });
+            account.SupportedAuthServers = [];
+            var logins = new LoginManager(new DataManager(), api);
+            viewModel = new ExpiredLoginViewModel(null!, null!, api, logins, account) { OpenUri = opened.Add };
+        }
+
+        viewModel.ForgotPasswordPressed();
+
+        Assert.That(opened,
+            Is.EqualTo(new[] { "https://account.spacestation14.com/Identity/Account/ForgotPassword" }));
+        Assert.That(handler.Requests, Is.Empty);
+
+        // The buttons bind by name at runtime, so a wrong one would only be silently dead.
+        var view = screen == "login" ? "LoginView.xaml" : "ExpiredLoginView.xaml";
+        Assert.That(File.ReadAllText(Path.Combine(SourceDirectory(), "../SS14.Launcher/Views/Login", view)),
+            Does.Contain("Command=\"{Binding ForgotPasswordPressed}\""));
+    }
+
+    private static string SourceDirectory([CallerFilePath] string path = "") => Path.GetDirectoryName(path)!;
 
     private static (BaseLoginViewModel, Action Submit) Screen(string name, AuthApi api, string url)
     {
@@ -214,9 +244,6 @@ public sealed class SanabiAuthApiTest
                 var confirm = new RegisterNeedsConfirmationViewModel(null!, api, "user", "password", null!, null!)
                     { EditingPrimaryAuthServer = url };
                 return (confirm, confirm.ConfirmButtonPressed);
-            case "forgot":
-                var forgot = new ForgotPasswordViewModel(null!, api) { EditingPrimaryAuthServer = url };
-                return (forgot, forgot.SubmitPressed);
             default:
                 var resend = new ResendConfirmationViewModel(null!, api) { EditingPrimaryAuthServer = url };
                 return (resend, resend.SubmitPressed);

@@ -36,7 +36,7 @@ public enum SanabiProxyState
 ///         standing in while no account is active. While the selected profile has any proxy in it, it is probed
 ///         continuously, and nothing may connect unless the last probe passed (see <see cref="EnsureTrafficAllowedAsync"/>).
 /// </summary>
-public sealed class SanabiProxyManager : ISanabiProxyGate
+public sealed partial class SanabiProxyManager : ISanabiProxyGate
 {
     private static readonly TimeSpan FirstVerdictWaitLimit = SanabiGlobal.ProxyProbeTimeout * 2 + TimeSpan.FromSeconds(5);
 
@@ -44,8 +44,10 @@ public sealed class SanabiProxyManager : ISanabiProxyGate
     private LoginManager? _loginManager;
     private List<SanabiProxyProfile> _profiles;
 
-    // Swapped wholesale whenever the in-use profile changes; read lock-free from HTTP threads.
-    private volatile Session? _session;
+    // Swapped wholesale whenever the in-use profile or fingerprint changes; read lock-free from HTTP threads.
+    private volatile IdentityInUse _inUse = new(null, null);
+
+    private Session? SessionInUse => _inUse.Session;
 
     /// <summary>
     ///     Something shown in the UI changed: profiles, selection, or health. Always raised on the UI thread.
@@ -56,6 +58,11 @@ public sealed class SanabiProxyManager : ISanabiProxyGate
     {
         _cfg = cfg;
         _profiles = SanabiProxyProfilesCVar.Parse(_cfg.GetCVar(SanabiCVars.ProxyProfiles));
+
+        // On an account switch, this comes with the new account already active, so its proxy is applied along with it.
+        _cfg.OnSpoofedFingerprintRegenerated += Reevaluate;
+        _cfg.GetCVarEntry(SanabiCVars.PassFingerprint).PropertyChanged += (_, _) => Reevaluate();
+        _cfg.GetCVarEntry(SanabiCVars.PassSpoofedFingerprint).PropertyChanged += (_, _) => Reevaluate();
 
         // Start right away, so startup traffic (token refreshes, hub queries) already respects the profile the
         // last account used.
@@ -83,64 +90,93 @@ public sealed class SanabiProxyManager : ISanabiProxyGate
     /// <summary>
     ///     The profile actually in force: <see cref="SelectedProfile"/> if it has any proxy in it, else null.
     /// </summary>
-    public SanabiProxyProfile? ActiveProfile => _session?.Profile;
+    public SanabiProxyProfile? ActiveProfile => SessionInUse?.Profile;
 
-    public SanabiProxyState State => _session?.State ?? SanabiProxyState.Off;
+    public SanabiProxyState State => SessionInUse?.State ?? SanabiProxyState.Off;
 
     /// <summary>
     ///     Why the last check failed, if it did.
     /// </summary>
-    public string? LastError => _session?.Error;
+    public string? LastError => SessionInUse?.Error;
 
-    public DateTime? LastChecked => _session?.LastChecked;
+    public DateTime? LastChecked => SessionInUse?.LastChecked;
 
     /// <summary>
     ///     Whether a check is running right now (including re-checks of a profile already known to work or fail).
     /// </summary>
-    public bool IsChecking => _session?.IsChecking ?? false;
+    public bool IsChecking => SessionInUse?.IsChecking ?? false;
 
     /// <summary>
     ///     Username of the account the selection applies to, or null when it's the logged-out selection.
     /// </summary>
     public string? SelectionScopeUsername => _loginManager?.ActiveAccount?.Username;
 
-    public SanabiProxyEndpoint? LauncherProxy => _session?.Profile.Launcher;
+    public bool IsProxyActive => SessionInUse != null;
 
-    public bool IsProxyActive => _session != null;
-
+    /// <summary>
+    ///     Returns once traffic of the profile in use may flow. Waits out an in-progress first health check.
+    /// </summary>
+    /// <exception cref="SanabiProxyBlockedException">The profile in use isn't working, so nothing may connect.</exception>
     public async ValueTask EnsureTrafficAllowedAsync(CancellationToken cancel)
-    {
-        while (_session is { } session)
-        {
-            if (session.State == SanabiProxyState.Checking)
-            {
-                try
-                {
-                    await session.FirstVerdict.Task.WaitAsync(FirstVerdictWaitLimit, cancel).ConfigureAwait(false);
-                }
-                catch (TimeoutException)
-                {
-                    // Fall through: still checking counts as not working.
-                }
-            }
+        => await WaitForUsableIdentityAsync(cancel).ConfigureAwait(false);
 
-            // The profile was switched while we waited; judge by the new one instead.
-            if (!ReferenceEquals(session, _session))
+    /// <returns>The identity in use, its proxy profile found working if it has one.</returns>
+    /// <inheritdoc cref="EnsureTrafficAllowedAsync"/>
+    private async ValueTask<IdentityInUse> WaitForUsableIdentityAsync(CancellationToken cancel)
+    {
+        while (true)
+        {
+            var inUse = _inUse;
+            if (inUse.Session is not { } session)
+                return inUse;
+
+            await WaitForFirstVerdictAsync(session, cancel).ConfigureAwait(false);
+
+            // The account or profile was switched while we waited; judge by the new one instead.
+            if (!ReferenceEquals(inUse, _inUse))
                 continue;
 
-            if (session.State == SanabiProxyState.Working)
-                return;
-
-            throw new SanabiProxyBlockedException(session.Profile.Name, session.Error);
+            session.ThrowIfNotWorking();
+            return inUse;
         }
     }
 
-    public void ReportPossibleFailure() => _session?.WakeUp();
+    private static async Task WaitForFirstVerdictAsync(Session session, CancellationToken cancel)
+    {
+        if (session.State != SanabiProxyState.Checking)
+            return;
+
+        try
+        {
+            await session.FirstVerdict.Task.WaitAsync(FirstVerdictWaitLimit, cancel).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            // Still checking counts as not working.
+        }
+    }
+
+    public void ReportPossibleFailure(SanabiLauncherRoute route)
+    {
+        if (route.Proxy is { } proxy)
+            ReportPossibleFailure(proxy);
+    }
+
+    /// <summary>
+    ///     Re-checks the profile in use if <paramref name="proxy"/> is one of its proxies. Other profiles have no
+    ///         running check: they are checked before each request.
+    /// </summary>
+    public void ReportPossibleFailure(SanabiProxyEndpoint proxy)
+    {
+        if (SessionInUse is { } session &&
+            (ReferenceEquals(session.Profile.Launcher, proxy) || ReferenceEquals(session.Profile.Game, proxy)))
+            session.WakeUp();
+    }
 
     /// <summary>
     ///     Re-probes the active profile now.
     /// </summary>
-    public void Recheck() => _session?.WakeUp();
+    public void Recheck() => SessionInUse?.WakeUp();
 
     /// <summary>
     ///     Uses <paramref name="profileId"/> (null for no proxy) for the active account, or for the logged-out
@@ -218,8 +254,9 @@ public sealed class SanabiProxyManager : ISanabiProxyGate
         => profileId.Length == 0 ? null : _profiles.FirstOrDefault(profile => profile.Id == profileId);
 
     /// <summary>
-    ///     Brings the monitoring session in line with the current selection. Profiles are replaced, never
-    ///         mutated, so an unchanged reference means nothing about the selection changed.
+    ///     Brings the monitoring session and the fingerprint in line with the current account and selection.
+    ///         Profiles are replaced, never mutated, so an unchanged reference means nothing about the selection
+    ///         changed.
     /// </summary>
     private void Reevaluate()
     {
@@ -228,33 +265,38 @@ public sealed class SanabiProxyManager : ISanabiProxyGate
         var selected = SelectedProfile;
         var wanted = selected is { HasAnyProxy: true } ? selected : null;
 
-        var current = _session;
+        var fingerprint = ReadFingerprintInUse();
+        var current = SessionInUse;
         if (ReferenceEquals(current?.Profile, wanted))
         {
+            if (_inUse.Fingerprint != fingerprint)
+                _inUse = new IdentityInUse(current, fingerprint);
+
             RaiseChanged();
             return;
         }
 
+        var session = wanted == null ? null : new Session(wanted);
+        _inUse = new IdentityInUse(session, fingerprint);
+
+        // Only now, as it makes waiting requests look at the identity in use again.
         current?.Stop();
 
-        if (wanted == null)
+        if (session == null)
         {
-            _session = null;
             Log.Information("Proxy: none in use; connecting directly.");
         }
         else
         {
-            var session = new Session(wanted);
-            _session = session;
             Log.Information("Proxy: using profile '{Name}' (launcher: {Launcher}, game: {Game}); checking it before allowing connections.",
-                wanted.Name,
-                wanted.Launcher?.DisplayString ?? "direct",
-                wanted.Game?.DisplayString ?? "direct");
+                session.Profile.Name,
+                session.Profile.Launcher?.DisplayString ?? "direct",
+                session.Profile.Game?.DisplayString ?? "direct");
 
             _ = MonitorAsync(session);
         }
 
-        LazySanabiConfig.ProxyActive = _session != null;
+        LazySanabiConfig.ProxyActive = session != null;
         RaiseChanged();
     }
 
@@ -270,17 +312,11 @@ public sealed class SanabiProxyManager : ISanabiProxyGate
             string? error;
             try
             {
-                error = session.Profile.IsValid(out var validationError)
-                    ? await SanabiProxyProbe.ProbeAsync(session.Profile, cancel).ConfigureAwait(false)
-                    : $"the profile's settings are invalid ({validationError})";
+                error = await CheckProfileAsync(session.Profile, cancel).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
                 return;
-            }
-            catch (Exception e)
-            {
-                error = e.Message;
             }
 
             if (cancel.IsCancellationRequested)
@@ -315,6 +351,21 @@ public sealed class SanabiProxyManager : ISanabiProxyGate
         }
     }
 
+    /// <returns>Null if the profile works, otherwise why not.</returns>
+    private static async Task<string?> CheckProfileAsync(SanabiProxyProfile profile, CancellationToken cancel)
+    {
+        try
+        {
+            return profile.IsValid(out var validationError)
+                ? await SanabiProxyProbe.ProbeAsync(profile, cancel).ConfigureAwait(false)
+                : $"the profile's settings are invalid ({validationError})";
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            return e.Message;
+        }
+    }
+
     private void SaveProfiles()
     {
         _cfg.SetCVar(SanabiCVars.ProxyProfiles, SanabiProxyProfilesCVar.Serialize(_profiles));
@@ -333,6 +384,14 @@ public sealed class SanabiProxyManager : ISanabiProxyGate
     }
 
     /// <summary>
+    ///     What requests of no particular account are sent with. One object, so that a request can't combine the
+    ///         proxy of one account with the fingerprint of another during a switch.
+    /// </summary>
+    /// <param name="Session">The profile in use, or null to connect directly.</param>
+    /// <param name="Fingerprint">The launcher fingerprint to send, or null if none may be sent.</param>
+    private sealed record IdentityInUse(Session? Session, string? Fingerprint);
+
+    /// <summary>
     ///     Monitoring state for one in-use profile. A new one is made whenever the in-use profile changes, so a
     ///         stale check can never mark a different profile as working.
     /// </summary>
@@ -347,6 +406,12 @@ public sealed class SanabiProxyManager : ISanabiProxyGate
         public volatile string? Error;
         public volatile bool IsChecking;
         public DateTime? LastChecked;
+
+        public void ThrowIfNotWorking()
+        {
+            if (State != SanabiProxyState.Working)
+                throw new SanabiProxyBlockedException(Profile.Name, Error);
+        }
 
         public void WakeUp()
         {

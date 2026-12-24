@@ -26,14 +26,6 @@ public static class SanabiGlobal
 """;
 
     /// <summary>
-    ///     Where proxy health probes open their test tunnel to. The auth server, since the launcher talks to it
-    ///         anyway; the probe only connects and never sends anything through.
-    /// </summary>
-    public const string ProxyProbeHost = "auth.spacestation14.com";
-
-    public const int ProxyProbePort = 443;
-
-    /// <summary>
     ///     How long one proxy probe may take before the proxy counts as not working.
     /// </summary>
     public static readonly TimeSpan ProxyProbeTimeout = TimeSpan.FromSeconds(10);

@@ -361,8 +361,7 @@ public sealed partial class EngineManagerDynamic : IEngineManager
         return await _session.GetJsonAsync<EngineModuleManifest>(
             _http,
             ConfigConstants.RobustModulesManifest,
-            cancel,
-            cacheName: "modules");
+            cancel);
     }
 
     public async Task DoEngineCullMaybeAsync(SqliteConnection contenCon)

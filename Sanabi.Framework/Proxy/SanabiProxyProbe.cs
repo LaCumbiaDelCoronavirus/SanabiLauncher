@@ -3,8 +3,12 @@ using Sanabi.Framework.Data;
 namespace Sanabi.Framework.Proxy;
 
 /// <summary>
-///     Health checks for proxy profiles. A probe only opens a tunnel (and, for the game proxy, a UDP
-///         association) and closes it again; no application data is sent through it.
+///     Health checks for proxy profiles. A probe only talks to the proxy itself: it connects and logs in (and, for
+///         the game proxy, opens a UDP association), then hangs up.
+///
+///     Footprint: the probe never asks the proxy to connect anywhere, so it can't tell whether targets are
+///         reachable. Repeated empty connections to an SS14 service are something the vanilla launcher never
+///         makes. Don't add a target.
 /// </summary>
 public static class SanabiProxyProbe
 {
@@ -14,6 +18,9 @@ public static class SanabiProxyProbe
     /// <returns>Null if all of them work, otherwise a short English description of the first failure.</returns>
     public static async Task<string?> ProbeAsync(SanabiProxyProfile profile, CancellationToken cancel)
     {
+        if (profile.Launcher is { ResolvesTargetsLocally: true })
+            return $"Launcher proxy: {SanabiProxyEndpoint.ResolvesTargetsLocallyReason}";
+
         if (profile.Launcher is { } launcher &&
             await ProbeEndpointAsync(launcher, requireUdp: false, cancel).ConfigureAwait(false) is { } launcherError)
         {
@@ -37,17 +44,11 @@ public static class SanabiProxyProbe
 
         try
         {
-            await using (await SanabiProxyClient.OpenTunnelAsync(endpoint, SanabiGlobal.ProxyProbeHost, SanabiGlobal.ProxyProbePort, timeout.Token)
-                             .ConfigureAwait(false))
-            {
-            }
-
+            // The association includes the login, so one connection is enough.
             if (requireUdp)
-            {
-                await using (await SanabiProxyClient.Socks5UdpAssociateAsync(endpoint, timeout.Token).ConfigureAwait(false))
-                {
-                }
-            }
+                await (await SanabiProxyClient.Socks5UdpAssociateAsync(endpoint, timeout.Token).ConfigureAwait(false)).DisposeAsync().ConfigureAwait(false);
+            else
+                await SanabiProxyClient.CheckAsync(endpoint, timeout.Token).ConfigureAwait(false);
 
             return null;
         }

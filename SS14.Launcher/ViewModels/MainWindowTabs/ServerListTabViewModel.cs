@@ -78,6 +78,8 @@ public class ServerListTabViewModel : MainWindowTabViewModel
         }
     }
 
+    public bool RefreshEnabled => _serverListCache.Status.AllowsRefresh();
+
     public bool NoHubsPresent { get; set; }
     [Reactive] public bool FiltersVisible { get; set; }
 
@@ -108,6 +110,7 @@ public class ServerListTabViewModel : MainWindowTabViewModel
                 case nameof(ServerListCache.Status):
                     this.RaisePropertyChanged(nameof(ListText));
                     this.RaisePropertyChanged(nameof(SpinnerVisible));
+                    this.RaisePropertyChanged(nameof(RefreshEnabled));
                     break;
                 case nameof(ServerListCache.IsListCurrent):
                     this.RaisePropertyChanged(nameof(IsListCurrent));
@@ -138,6 +141,9 @@ public class ServerListTabViewModel : MainWindowTabViewModel
 
     public void RefreshPressed()
     {
+        if (!RefreshEnabled)
+            return;
+
         _serverListCache.RequestRefresh();
     }
 

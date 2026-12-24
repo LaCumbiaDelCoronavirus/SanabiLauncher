@@ -42,9 +42,9 @@ public static class ConfigConstants
     public static readonly UrlFallbackSet[] DefaultHubUrls = [new(["https://hub.spacestation14.com/", "https://hub.fallback.spacestation14.com/"], StatsHubInfra)];
 
     /// <summary>
-    ///     The official hub, as asked for the server list.
+    ///     The main address of each of <see cref="DefaultHubUrls"/>, which identifies the hub everywhere else.
     /// </summary>
-    public static readonly Uri[] OfficialHubUrls = [new("https://hub.spacestation14.com/")];
+    public static readonly Uri[] OfficialHubUrls = [..DefaultHubUrls.Select(hub => new Uri(hub.Urls[0]))];
 
     /// <summary>
     ///     Third-party hubs. Off by default, see <see cref="Models.ServerStatus.SanabiBuiltInHubs"/>.
@@ -61,6 +61,7 @@ public static class ConfigConstants
     public const string AccountManagementUrl = $"{AccountBaseUrl}Manage";
     public const string AccountRegisterUrl = $"{AccountBaseUrl}Register";
     public const string AccountResendConfirmationUrl = $"{AccountBaseUrl}ResendEmailConfirmation";
+    public const string AccountForgotPasswordUrl = $"{AccountBaseUrl}ForgotPassword";
     public const string WebsiteUrl = "https://www.youtube.com/channel/UCwB76KkLHF8Na3MhUeWyPgw";
     public const string DownloadUrl = "https://github.com/LaCumbiaDelCoronavirus/SanabiLauncher/releases/";
     public const string NewsFeedUrl = "https://spacestation14.com/post/index.xml";

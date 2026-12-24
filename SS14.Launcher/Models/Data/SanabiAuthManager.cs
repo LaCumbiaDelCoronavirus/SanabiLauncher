@@ -62,6 +62,10 @@ public static class SanabiAuthManager
             foreach (var urlString in setString.Split(AuthDataUrlSeparator, StringSplitOptions.RemoveEmptyEntries))
                 urlTransientSet.Add(urlString);
 
+            // Damaged data; an empty set would throw.
+            if (urlTransientSet.Count == 0)
+                continue;
+
             var urlSet = new UrlFallbackSet([.. urlTransientSet]);
             list.Add(new(urlSet));
         }
@@ -112,8 +116,15 @@ public static class SanabiAuthManager
     public static string EnsureAuthStringEndsInPath(string url) => url.EndsWith('/') ? url : url + '/';
 
     /// <summary>
+    ///     For comparing: the same server typed differently (upper case, default port) gives the same text.
+    /// </summary>
+    public static string NormalizeAuthUrl(string url)
+        => EnsureAuthStringEndsInPath(Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.AbsoluteUri : url);
+
+    /// <summary>
     ///     Makes the info for a URL the user typed. Fails unless it is an absolute HTTP(S) URL without the
-    ///         characters that separate the stored auth server list.
+    ///         characters that separate the stored auth server list. The official server comes with its fallback host,
+    ///         as in vanilla.
     /// </summary>
     public static bool TryGetInfoFromUrl(string? url, [NotNullWhen(true)] out AuthServerInfo? authServerInfo)
     {
@@ -127,7 +138,8 @@ public static class SanabiAuthManager
             || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
             return false;
 
-        authServerInfo = new(new([EnsureAuthStringEndsInPath(trimmed)]));
+        var isOfficial = NormalizeAuthUrl(trimmed) == NormalizeAuthUrl(ConfigConstants.AuthUrl.Urls[0]);
+        authServerInfo = new(isOfficial ? ConfigConstants.AuthUrl : new([EnsureAuthStringEndsInPath(trimmed)]));
         return true;
     }
 }
@@ -138,7 +150,6 @@ public record class AuthServerInfo(UrlFallbackSet UrlSet)
     // This can be overriden if i ever add the ability to add authservers that have custom URL paths for all this bs
     public virtual UrlFallbackSet GetAuthUrl() => UrlSet + "api/auth/authenticate";
     public virtual UrlFallbackSet GetRegisterUrl() => UrlSet + "api/auth/register";
-    public virtual UrlFallbackSet GetResetPasswordUrl() => UrlSet + "api/auth/resetPassword";
     public virtual UrlFallbackSet GetResendConfirmationUrl() => UrlSet + "api/auth/resendConfirmation";
     public virtual UrlFallbackSet GetRefreshUrl() => UrlSet + "api/auth/refresh";
     public virtual UrlFallbackSet GetLogoutUrl() => UrlSet + "api/auth/logout";

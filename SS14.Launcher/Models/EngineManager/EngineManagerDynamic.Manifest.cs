@@ -71,8 +71,7 @@ public sealed partial class EngineManagerDynamic
             await _session.GetJsonAsync<Dictionary<string, VersionInfo>>(
                 _http,
                 ConfigConstants.RobustBuildsManifest,
-                cancel,
-                cacheName: "builds");
+                cancel);
 
         _robustCacheValidUntil = _manifestStopwatch.Elapsed + ConfigConstants.RobustManifestCacheTime;
     }

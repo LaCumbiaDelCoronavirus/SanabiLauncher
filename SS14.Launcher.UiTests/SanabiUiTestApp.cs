@@ -59,6 +59,7 @@ public static class SanabiUiTestApp
         // Never loaded, so nothing is read from or written to disk.
         var settings = new DataManager();
         settings.InitializeCVars();
+        settings.SetCVar(CVars.Fingerprint, Guid.NewGuid().ToString());
         settings.SetCVar(SanabiCVars.PrivacyNoticeAcknowledged, true);
         settings.SetCVar(CVars.HasDismissedEarlyAccessWarning, true);
         settings.SetCVar(SanabiCVars.FancyBackground, fancyBackground);

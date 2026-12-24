@@ -123,13 +123,9 @@ public sealed class ServerListCache : ReactiveObject, IServerSource
     {
         var requests = new List<(Task<ServerListEntry[]> Request, Uri Hub)>();
 
-        // Queue requests: default hub(s)
-        foreach (var hubAddress in _enabledDefaultHubs())
-            requests.Add((_hubApi.GetServers(UrlFallbackSet.FromSingle(hubAddress), cancel), hubAddress));
-
-        // Queue requests: custom hubs
-        foreach (var hub in _dataManager.Hubs.OrderBy(h => h.Priority))
-            requests.Add((_hubApi.GetServers(UrlFallbackSet.FromSingle(hub.Address), cancel), hub.Address));
+        // Queue requests
+        foreach (var (urls, address) in SanabiBuiltInHubs.GetRequests(_enabledDefaultHubs(), _dataManager.Hubs))
+            requests.Add((_hubApi.GetServers(urls, cancel), address));
 
         return requests;
     }

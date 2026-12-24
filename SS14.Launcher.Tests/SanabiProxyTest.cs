@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Collections.Concurrent;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -34,8 +36,7 @@ public sealed class SanabiProxyTest
             Endpoint(SanabiProxyProtocol.Socks5, proxy.Port, "user", "hunter2"), requireUdp: true, CancellationToken.None);
 
         Assert.That(error, Is.Null);
-        Assert.That(proxy.ConnectTargets, Does.Contain($"{SanabiGlobal.ProxyProbeHost}:{SanabiGlobal.ProxyProbePort}"),
-            "The probe should tunnel to the probe host by name, so the proxy (not us) resolves it.");
+        Assert.That(proxy.ConnectTargets, Is.Empty, "The probe must not make the proxy connect anywhere.");
     }
 
     [Test]
@@ -63,16 +64,6 @@ public sealed class SanabiProxyTest
     }
 
     [Test]
-    public async Task ProbeAcceptsDomainReplyOnConnectWithoutLeakingDns()
-    {
-        await using var proxy = new FakeSocks5Server { ReplyBoundDomain = "proxy-reply.invalid" };
-
-        // CONNECT does not need BND.ADDR; consuming a domain without resolving it is safe.
-        Assert.That(await SanabiProxyProbe.ProbeEndpointAsync(
-            Endpoint(SanabiProxyProtocol.Socks5, proxy.Port), requireUdp: false, CancellationToken.None), Is.Null);
-    }
-
-    [Test]
     public async Task ProbeRefusesDomainBoundAddressForUdpWithoutLeakingDns()
     {
         await using var proxy = new FakeSocks5Server { ReplyBoundDomain = "proxy-reply.invalid" };
@@ -83,45 +74,77 @@ public sealed class SanabiProxyTest
         Assert.That(error, Does.Contain("refusing local DNS resolution"));
     }
 
+    /// <summary>
+    ///     For everything but SOCKS5 the probe is a bare connection: no CONNECT, so no target.
+    /// </summary>
     [Test]
-    public async Task Socks4RefusesHostnamesInsteadOfResolvingLocally()
+    [TestCase(SanabiProxyProtocol.Http)]
+    [TestCase(SanabiProxyProtocol.Socks4a)]
+    public async Task ProbeSendsNothingToProxiesWithoutAHandshake(SanabiProxyProtocol protocol)
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var received = ReceiveAllAsync(listener);
+
+        var error = await SanabiProxyProbe.ProbeEndpointAsync(
+            Endpoint(protocol, ((IPEndPoint)listener.LocalEndpoint).Port, "user", "hunter2"),
+            requireUdp: false,
+            CancellationToken.None);
+
+        Assert.That(error, Is.Null);
+        Assert.That(await received.WaitAsync(Timeout), Is.Empty);
+    }
+
+    [Test]
+    public async Task ProbeOfAnHttpsProxyNeedsTls()
+    {
+        // Accepts the connection, but doesn't speak TLS.
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var answer = AnswerWithGarbageAsync(listener);
+
+        var error = await SanabiProxyProbe.ProbeEndpointAsync(
+            Endpoint(SanabiProxyProtocol.Https, ((IPEndPoint)listener.LocalEndpoint).Port),
+            requireUdp: false,
+            CancellationToken.None);
+        await answer.WaitAsync(Timeout);
+
+        Assert.That(error, Does.Contain("TLS handshake"));
+    }
+
+    /// <summary>
+    ///     .NET resolves target names itself for plain SOCKS4. The profile must fail its check, and a request must be
+    ///         refused before the handler even connects to the proxy. SOCKS4a is the control.
+    /// </summary>
+    [Test]
+    public async Task PlainSocks4IsRefusedForLauncherHttp()
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        var accepted = listener.AcceptTcpClientAsync();
 
-        var ex = Assert.ThrowsAsync<SanabiProxyException>(() =>
-            SanabiProxyClient.OpenTunnelAsync(
-                Endpoint(SanabiProxyProtocol.Socks4, port), "leak-check.invalid", 80, CancellationToken.None));
+        var socks4 = Endpoint(SanabiProxyProtocol.Socks4, port);
+        var socks4a = Endpoint(SanabiProxyProtocol.Socks4a, port);
 
-        Assert.That(ex!.Message, Does.Contain("without leaking DNS"));
-        // The client connected to the proxy but must not have started a SOCKS4 CONNECT with a locally resolved IP.
-        using var client = await accepted.WaitAsync(Timeout);
-        Assert.That(client.Client.Available, Is.Zero);
-    }
+        Assert.That(await SanabiProxyProbe.ProbeAsync(new SanabiProxyProfile { Launcher = socks4 }, CancellationToken.None),
+            Does.Contain("use SOCKS4a or SOCKS5"));
+        Assert.That(listener.Pending(), Is.False);
 
-    [Test]
-    public async Task ProbeHandlesHttpConnectAuthentication()
-    {
-        await using var proxy = new FakeHttpConnectProxy { RequiredUsername = "user", RequiredPassword = "hunter2" };
+        using var http = SanabiProxyHttp.CreateHttpClient(new StubGate { LauncherProxy = socks4 });
+        var ex = Assert.ThrowsAsync<SanabiProxyBlockedException>(() => http.GetAsync("http://127.0.0.1:9/"));
+        Assert.That(ex!.Message, Does.Contain("use SOCKS4a or SOCKS5"));
+        Assert.That(listener.Pending(), Is.False, "The refused request reached the proxy.");
 
-        Assert.That(await SanabiProxyProbe.ProbeEndpointAsync(
-            Endpoint(SanabiProxyProtocol.Http, proxy.Port, "user", "hunter2"), requireUdp: false, CancellationToken.None), Is.Null);
-
-        Assert.That(await SanabiProxyProbe.ProbeEndpointAsync(
-            Endpoint(SanabiProxyProtocol.Http, proxy.Port), requireUdp: false, CancellationToken.None),
-            Does.Contain("requires a username/password"));
+        Assert.That(await SanabiProxyProbe.ProbeAsync(new SanabiProxyProfile { Launcher = socks4a }, CancellationToken.None), Is.Null);
     }
 
     [Test]
     public async Task ProbeFailsWhenProxyIsUnreachable()
     {
-        // Grab a free port, then close it, so nothing is listening there.
-        var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
+        // Bound but not listening, so connections are refused and no other test can take the port meanwhile.
+        using var unreachable = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        unreachable.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        var port = ((IPEndPoint)unreachable.LocalEndPoint!).Port;
 
         var error = await SanabiProxyProbe.ProbeEndpointAsync(Endpoint(SanabiProxyProtocol.Socks5, port), requireUdp: false, CancellationToken.None);
 
@@ -243,7 +266,7 @@ public sealed class SanabiProxyTest
     {
         var inner = new CountingHandler();
         var gate = new StubGate { Blocked = true };
-        using var http = new HttpClient(SanabiProxyHttp.CreateHandler(gate, inner));
+        using var http = new HttpClient(SanabiProxyHttp.CreateHandler(gate, _ => inner));
 
         Assert.ThrowsAsync<SanabiProxyBlockedException>(() => http.GetAsync("http://example.invalid/"));
         Assert.That(inner.Calls, Is.Zero, "A blocked request reached the network handler.");
@@ -257,32 +280,35 @@ public sealed class SanabiProxyTest
     public async Task GuardPassesRequestsWhenAllowed()
     {
         var inner = new CountingHandler();
-        using var http = new HttpClient(SanabiProxyHttp.CreateHandler(new StubGate(), inner));
+        using var http = new HttpClient(SanabiProxyHttp.CreateHandler(new StubGate(), _ => inner));
 
         await http.GetAsync("http://example.invalid/");
 
         Assert.That(inner.Calls, Is.EqualTo(1));
     }
 
+    /// <summary>
+    ///     Switching profiles takes effect on the next request, and no connection is used for two proxy logins,
+    ///         even at the same address.
+    /// </summary>
     [Test]
-    public void WebProxyFollowsTheActiveProfile()
+    public async Task EachProxyLoginGetsConnectionsOfItsOwn()
     {
+        var created = new ConcurrentQueue<string?>();
         var gate = new StubGate();
-        var webProxy = new SanabiLauncherWebProxy(gate);
-        var destination = new Uri("https://hub.spacestation14.com/");
+        using var http = new HttpClient(SanabiProxyHttp.CreateHandler(gate, proxy =>
+        {
+            created.Enqueue(proxy?.Username);
+            return new CountingHandler();
+        }));
 
-        gate.LauncherProxy = Endpoint(SanabiProxyProtocol.Socks5, 1080, "user", "hunter2");
-        Assert.That(webProxy.GetProxy(destination), Is.EqualTo(new Uri("socks5://127.0.0.1:1080")));
-        Assert.That(webProxy.IsBypassed(destination), Is.False);
+        foreach (var username in new[] { "a", "b", "a", null })
+        {
+            gate.LauncherProxy = username == null ? null : Endpoint(SanabiProxyProtocol.Socks5, 1080, username, "pass");
+            await http.GetAsync("http://example.invalid/");
+        }
 
-        var credential = webProxy.Credentials!.GetCredential(new Uri("socks5://127.0.0.1:1080"), "socks5");
-        Assert.That(credential?.UserName, Is.EqualTo("user"));
-        Assert.That(webProxy.Credentials.GetCredential(new Uri("socks5://10.0.0.1:1080"), "socks5"), Is.Null,
-            "Credentials must only be handed to the proxy they belong to.");
-
-        // Switching profiles takes effect on the very next request, with no new handler.
-        gate.LauncherProxy = Endpoint(SanabiProxyProtocol.Http, 3128);
-        Assert.That(webProxy.GetProxy(destination), Is.EqualTo(new Uri("http://127.0.0.1:3128")));
+        Assert.That(created, Is.EqualTo(new[] { "a", "b", null }));
     }
 
     // PROFILES
@@ -329,6 +355,22 @@ public sealed class SanabiProxyTest
     }
 
     // HELPERS
+
+    private static async Task<byte[]> ReceiveAllAsync(TcpListener listener)
+    {
+        using var client = await listener.AcceptTcpClientAsync();
+        using var received = new MemoryStream();
+        await client.GetStream().CopyToAsync(received);
+        return received.ToArray();
+    }
+
+    private static async Task AnswerWithGarbageAsync(TcpListener listener)
+    {
+        using var client = await listener.AcceptTcpClientAsync();
+        var stream = client.GetStream();
+        await stream.ReadAtLeastAsync(new byte[1024], 1);
+        await stream.WriteAsync("HTTP/1.1 400 Bad Request\r\n\r\n"u8.ToArray());
+    }
 
     private static async Task<string> SendAndReceiveAsync(UdpClient client, IPEndPoint target, string message)
     {
@@ -389,18 +431,33 @@ public sealed class SanabiProxyTest
         }
     }
 
+    [Test]
+    public void AFailedRequestReportsTheRouteItTook()
+    {
+        var gate = new StubGate
+        {
+            LauncherProxy = new SanabiProxyEndpoint { Protocol = SanabiProxyProtocol.Socks5, Host = "127.0.0.1", Port = 1 },
+        };
+        var broken = new SanabiRecordingHttpHandler(_ => throw new HttpRequestException(HttpRequestError.ConnectionError));
+        using var http = new HttpClient(SanabiProxyHttp.CreateHandler(gate, _ => broken));
+
+        Assert.ThrowsAsync<HttpRequestException>(() => http.GetAsync("http://server.invalid/"));
+
+        Assert.That(gate.Failures.Select(route => route.Proxy), Is.EqualTo(new[] { gate.LauncherProxy }));
+    }
+
     private sealed class StubGate : ISanabiProxyGate
     {
+        public List<SanabiLauncherRoute> Failures { get; } = [];
         public SanabiProxyEndpoint? LauncherProxy { get; set; }
         public bool Blocked { get; init; }
-        public bool IsProxyActive => LauncherProxy != null || Blocked;
 
-        public ValueTask EnsureTrafficAllowedAsync(CancellationToken cancel)
-            => Blocked ? ValueTask.FromException(new SanabiProxyBlockedException("Test", "down")) : ValueTask.CompletedTask;
+        public ValueTask<SanabiLauncherRoute> GetRouteAsync(Guid? accountId, CancellationToken cancel)
+            => Blocked
+                ? ValueTask.FromException<SanabiLauncherRoute>(new SanabiProxyBlockedException("Test", "down"))
+                : ValueTask.FromResult(new SanabiLauncherRoute(LauncherProxy));
 
-        public void ReportPossibleFailure()
-        {
-        }
+        public void ReportPossibleFailure(SanabiLauncherRoute route) => Failures.Add(route);
     }
 
     private sealed class CountingHandler : HttpMessageHandler

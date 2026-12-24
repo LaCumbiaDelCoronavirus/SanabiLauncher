@@ -25,7 +25,6 @@ using SS14.Launcher.Models.Data;
 using SS14.Launcher.Models.EngineManager;
 using SS14.Launcher.Models.Logins;
 using SS14.Launcher.Models.SanabiCrash;
-using SS14.Launcher.Models.SanabiDownload;
 using SS14.Launcher.Models.SanabiProxy;
 using SS14.Launcher.Utility;
 
@@ -154,7 +153,7 @@ public partial class Connector : ReactiveObject
 
         await EnsureProxyAllowedAsync(cancel);
 
-        var (info, parsedAddr, infoAddr) = await GetServerInfoAsync(address, cancel);
+        var (info, parsedAddr, infoAddr) = await GetServerInfoAsync(_http, address, cancel);
 
         await HandlePrivacyPolicyAsync(info, cancel);
 
@@ -415,14 +414,14 @@ public partial class Connector : ReactiveObject
         try
         {
             var relay = await SanabiSocks5UdpRelay.StartAsync(gameProxy, connectAddress.IdnHost, port, cancel);
-            relay.AssociationLost += _ => _proxyManager.ReportPossibleFailure();
+            relay.AssociationLost += _ => _proxyManager.ReportPossibleFailure(gameProxy);
 
             Log.Information("Game UDP to {Address} is relayed through {Proxy} via {Local}", connectAddress, gameProxy.DisplayString, relay.LocalEndPoint);
             return relay;
         }
         catch (SanabiProxyException e)
         {
-            _proxyManager.ReportPossibleFailure();
+            _proxyManager.ReportPossibleFailure(gameProxy);
             throw new ConnectException(ConnectionStatus.ProxyUnavailable, e);
         }
     }
@@ -593,7 +592,7 @@ public partial class Connector : ReactiveObject
         return installation;
     }
 
-    private async Task<(ServerInfo, Uri, Uri)> GetServerInfoAsync(string address, CancellationToken cancel)
+    internal static async Task<(ServerInfo, Uri, Uri)> GetServerInfoAsync(HttpClient http, string address, CancellationToken cancel)
     {
         if (!UriHelper.TryParseSs14Uri(address, out var parsedAddress))
         {
@@ -606,14 +605,7 @@ public partial class Connector : ReactiveObject
 
         try
         {
-            // Not for long: if it really is offline, the user wants to know soon.
-            var session = new SanabiDownloadSession
-            {
-                MinimumAttempts = 3,
-                GiveUpAfter = TimeSpan.FromSeconds(5),
-                InitialResponseTimeout = TimeSpan.FromSeconds(10),
-            };
-            var info = await session.GetJsonAsync<ServerInfo>(_http, UrlFallbackSet.FromSingle(infoAddr), cancel);
+            var info = await SanabiServerInfoRequest.FetchAsync(http, infoAddr, cancel);
             if (info.BuildInformation is { } buildInfo && (buildInfo.Acz || string.IsNullOrEmpty(buildInfo.DownloadUrl)))
             {
                 var acz = info.BuildInformation.Acz;
@@ -629,6 +621,10 @@ public partial class Connector : ReactiveObject
                     info.BuildInformation.ManifestDownloadUrl = new Uri(apiAddress, "download").ToString();
                 }
             }
+
+            if (info.BuildInformation != null)
+                info.BuildInformation.ServerHost = parsedAddress.Host;
+
             return (info, parsedAddress, infoAddr);
         }
         catch (Exception e) when (e is JsonException or HttpRequestException or InvalidDataException)
@@ -804,6 +800,15 @@ public partial class Connector : ReactiveObject
             var arg = startInfo.ArgumentList[i];
 
             commandBuilder.Append($" [{i}] {arg}");
+        }
+
+        // On Linux the Steam Overlay conflicts with OpenTK/GLFW on X11 systems with dead keys
+        // Unless someone finds a fix in Robust Toolbox, this is the most straightforward hotfix.
+        // Changing the environment variable in the loader and thus robust toolbox does not work,
+        // presumably because steam overlay injects before that.
+        if (Environment.OSVersion.Platform == PlatformID.Unix)
+        {
+            EnvVar("XMODIFIERS", "@im=none");
         }
 
         Log.Debug("Launch command: {LaunchCommand}", commandBuilder.ToString());
@@ -1017,7 +1022,7 @@ public partial class Connector : ReactiveObject
         LoginExpired
     }
 
-    private sealed class ConnectException : Exception
+    internal sealed class ConnectException : Exception
     {
         public ConnectionStatus Status { get; }
 

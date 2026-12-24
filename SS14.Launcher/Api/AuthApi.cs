@@ -12,6 +12,7 @@ using Serilog;
 using SS14.Launcher.Localization;
 using SS14.Launcher.Models;
 using SS14.Launcher.Models.Data;
+using SS14.Launcher.Models.SanabiProxy;
 using SS14.Launcher.Utility;
 
 namespace SS14.Launcher.Api;
@@ -55,6 +56,14 @@ public sealed class AuthApi
         return new[] { LocalizationManager.Instance.GetString("auth-error-connection") };
     }
 
+    /// <param name="accountId">The stored account the request belongs to, if any.</param>
+    private Task<HttpResponseMessage> PostAsync<T>(UrlFallbackSet url, T body, Guid? accountId)
+    {
+        var content = JsonContent.Create(body);
+        return url.SendAsync(_httpClient,
+            target => new HttpRequestMessage(HttpMethod.Post, target) { Content = content }.ForAccount(accountId));
+    }
+
     private const string UnknownErrorText = "Server returned unknown error";
 
     public async Task<AuthenticateResult> AuthenticateAsync(AuthenticateRequest request)
@@ -64,7 +73,7 @@ public sealed class AuthApi
         {
             var authUrl = request.AuthServerInfo.GetAuthUrl();
 
-            using var resp = await _httpClient.PostAsJsonAsync(authUrl, request);
+            using var resp = await PostAsync(authUrl, request, request.StoredAccountId ?? request.UserId);
 
             if (resp.IsSuccessStatusCode)
             {
@@ -147,35 +156,6 @@ public sealed class AuthApi
         }
     }
 
-    /// <returns>Any errors that occured</returns>
-    public async Task<string[]?> ForgotPasswordAsync(string email, AuthServerInfo authServerInfo)
-    {
-        BeforeAuthCall();
-        try
-        {
-            var request = new ResetPasswordRequest(email);
-
-            var authUrl = authServerInfo.GetResetPasswordUrl();
-
-            using var resp = await _httpClient.PostAsJsonAsync(authUrl, request);
-
-            if (resp.IsSuccessStatusCode)
-            {
-                return null;
-            }
-
-            // Unknown error? uh oh.
-            Log.Error("Server returned unexpected HTTP status code: {responseCode}", resp.StatusCode);
-            Log.Debug("Response for error:\n{response}\n{content}", resp, await resp.Content.ReadAsStringAsync());
-            return new[] { UnknownErrorText };
-        }
-        catch (Exception e) when (IsConnectionError(e))
-        {
-            Log.Error(e, "Connection error in ForgotPasswordAsync");
-            return ConnectionErrors(e);
-        }
-    }
-
     public async Task<string[]?> ResendConfirmationAsync(string email, AuthServerInfo authServerInfo)
     {
         BeforeAuthCall();
@@ -204,11 +184,12 @@ public sealed class AuthApi
         }
     }
 
+    /// <param name="accountId">The account the token belongs to.</param>
     /// <returns>Null if the server refused to refresh the token (it expired).</returns>
     /// <exception cref="AuthApiException">
     ///     Thrown if an unexpected error occured.
     /// </exception>
-    public async Task<LoginToken?> RefreshTokenAsync(string token, AuthServerInfo authServerInfo)
+    public async Task<LoginToken?> RefreshTokenAsync(string token, AuthServerInfo authServerInfo, Guid accountId)
     {
         BeforeAuthCall();
         try
@@ -217,7 +198,7 @@ public sealed class AuthApi
 
             var authUrl = authServerInfo.GetRefreshUrl();
 
-            using var resp = await _httpClient.PostAsJsonAsync(authUrl, request);
+            using var resp = await PostAsync(authUrl, request, accountId);
 
             if (resp.IsSuccessStatusCode)
             {
@@ -251,7 +232,8 @@ public sealed class AuthApi
         }
     }
 
-    public async Task LogoutTokenAsync(string token, AuthServerInfo authServerInfo)
+    /// <param name="accountId">The account the token belongs to.</param>
+    public async Task LogoutTokenAsync(string token, AuthServerInfo authServerInfo, Guid accountId)
     {
         BeforeAuthCall();
         try
@@ -260,7 +242,7 @@ public sealed class AuthApi
 
             var authUrl = authServerInfo.GetLogoutUrl();
 
-            using var resp = await _httpClient.PostAsJsonAsync(authUrl, request);
+            using var resp = await PostAsync(authUrl, request, accountId);
 
             if (resp.IsSuccessStatusCode)
             {
@@ -281,11 +263,12 @@ public sealed class AuthApi
     /// <summary>
     ///     Check if a token is still valid.
     /// </summary>
+    /// <param name="accountId">The account the token belongs to.</param>
     /// <returns>True if the token is still valid.</returns>
     /// <exception cref="AuthApiException">
     ///     Thrown if an unexpected error occured.
     /// </exception>
-    public async Task<bool> CheckTokenAsync(string token, AuthServerInfo authServerInfo)
+    public async Task<bool> CheckTokenAsync(string token, AuthServerInfo authServerInfo, Guid accountId)
     {
         BeforeAuthCall();
         try
@@ -296,7 +279,7 @@ public sealed class AuthApi
             {
                 var requestMessage = new HttpRequestMessage(HttpMethod.Get, url);
                 requestMessage.Headers.Authorization = new AuthenticationHeaderValue("SS14Auth", token);
-                return requestMessage;
+                return requestMessage.ForAccount(accountId);
             });
 
             if (resp.IsSuccessStatusCode)
@@ -326,6 +309,12 @@ public sealed class AuthApi
     // the URL, so it is never serialized.
     public sealed record AuthenticateRequest(string? Username, Guid? UserId, string Password, [property: JsonIgnore] AuthServerInfo AuthServerInfo, string? TfaCode = null)
     {
+        /// <summary>
+        ///     The stored account a user name belongs to, if any: decides the proxy and fingerprint. Never sent, as
+        ///         vanilla sends no user ID along with a name.
+        /// </summary>
+        [JsonIgnore] public Guid? StoredAccountId { get; init; }
+
         public AuthenticateRequest(string username, string password, AuthServerInfo authServerInfo) : this(username, null, password, authServerInfo, null)
         {
 
@@ -362,8 +351,6 @@ public sealed class AuthApi
     public sealed record RegisterResponse(RegisterResponseStatus Status);
 
     public sealed record RegisterResponseError(string[]? Errors);
-
-    public sealed record ResetPasswordRequest(string Email);
 
     public sealed record ResendConfirmationRequest(string Email);
 

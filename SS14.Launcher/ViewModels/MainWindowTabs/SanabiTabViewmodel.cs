@@ -171,6 +171,8 @@ public class SanabiTabViewModel : MainWindowTabViewModel
             if (ulong.TryParse(value, out var ulongValue) &&
                 Cfg.TrySetActiveAccountCVar(SanabiAccountCVars.SpoofingSeed, BitConverter.ToInt64(BitConverter.GetBytes(ulongValue), 0)))
             {
+                // Otherwise requests of this account would differ in it until the next switch.
+                Cfg.RegenerateSpoofedFingerprint();
                 Cfg.CommitConfig();
             }
 

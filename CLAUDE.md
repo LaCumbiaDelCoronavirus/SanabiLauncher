@@ -100,10 +100,20 @@ The Proxy tab's profiles (`Sanabi.Framework/Proxy/`, managed launcher-side by
 [`SanabiProxyManager`](SS14.Launcher/Models/SanabiProxy/SanabiProxyManager.cs)) route traffic **fail-closed**: while
 the selected profile is in use, nothing connects until its proxies pass a probe, and nothing connects while it fails.
 Never add a code path that falls back to a direct connection when a proxy is down.
-- **Launcher HTTP** — the shared `HttpClient` (built by `SanabiProxyHttp.CreateHttpClient`) asks the manager for the
-  current proxy on every request (`SanabiLauncherWebProxy`), and its guard handler throws
-  `SanabiProxyBlockedException` while the profile is down. Any new launcher network path must go through that
-  client. Server pings (ICMP/any pre-connect probe) are **permanently disabled** — not a toggle — because launcher-originated probes to game servers are a detection vector; the display-only host DNS lookup is skipped entirely while a proxy is active (`LazySanabiConfig.ProxyActive`). Never create a standalone `HttpClient`/socket for launcher traffic (the old HTTP self-test did, bypassing the proxy gate and identity headers), and never resolve target hostnames locally when a proxy is active (`SOCKS4` hostnames are refused rather than leaked). The selected account is restored before the UI starts any traffic so its proxy/fingerprint apply to the first request, and IPC pipes are `CurrentUserOnly`.
+- **Launcher HTTP** — the shared `HttpClient` (built by `SanabiProxyHttp.CreateHttpClient`) asks the manager for a
+  route (proxy and fingerprint) on every request (`GetRouteAsync`), and its guard handler throws
+  `SanabiProxyBlockedException` while the profile is down. The probe talks to the proxy alone and never names a target to
+  it, least of all an SS14 host; wrong credentials of non-SOCKS5 proxies therefore only show up in the first request. Any new launcher network path must go through that
+  client. Server pings (ICMP/any pre-connect probe) are **permanently disabled** — not a toggle — because launcher-originated probes to game servers are a detection vector; the display-only host DNS lookup is skipped entirely while a proxy is active (`LazySanabiConfig.ProxyActive`). Never create a standalone `HttpClient`/socket for launcher traffic (the old HTTP self-test did, bypassing the proxy gate and identity headers), and never resolve target hostnames locally when a proxy is active (.NET would do so for plain `SOCKS4`, so launcher HTTP refuses that protocol). The selected account is restored before the UI starts any traffic so its proxy/fingerprint apply to the first request, and IPC pipes are `CurrentUserOnly`.
+- **Proxy and fingerprint in use** are published as one object (`SanabiProxyManager.IdentityInUse`), so a request during an
+  account switch can't mix two accounts. Never read them separately for a request.
+- **Requests of one account** — a request carrying a stored account's token, password or email must be marked with
+  `SanabiAccountRequest.ForAccount(userId)`; `AuthApi` does it. It then uses that account's own profile and fingerprint,
+  whichever account is active, and is blocked if that profile fails its check. A login by name sets `StoredAccountId`
+  (`LoginManager.FindStoredAccount`) for the same reason. No global state changes, so parallel
+  requests and leaving the login screen are safe. The account's CVars must be loaded (`EnsureAuthServersLoaded`),
+  otherwise the request is refused. The guard keeps separate connections per proxy, proxy login and fingerprint, as .NET
+  pools by proxy address only.
 - **Game UDP** — Lidgren sends via raw `sendto`/`recvfrom` P/Invoke, which Harmony can't intercept. So `Connector`
   starts a `SanabiSocks5UdpRelay` (SOCKS5 UDP ASSOCIATE) in the launcher process and gives the game the relay's
   loopback address as `--connect-address`; the game never learns the real server address.
@@ -126,6 +136,7 @@ anything an SS14 service or server could notice, and to audit existing code.
 Anything given up for this gets a comment at the spot starting `Footprint:`, saying what was given up, what vanilla
 does and what must not change. Find them with `grep -rn "Footprint:" --include="*.cs" .`. Those spanning several files:
 - **No automatic retries** for server status, server info, hub and auth requests. A failure stands until the user acts.
+  Asking the official hub, auth and `info.json` fallback hosts through `UrlFallbackSet` isn't a retry: vanilla does it too.
 - **Expanded server entries reuse fetched details until refresh.** Scrolling or filtering one back into view doesn't
   fetch them again.
 
@@ -138,11 +149,16 @@ directly: `HttpClient` has no timeout once the headers are in, so a dropped VPN 
   Report progress through the attempt, not the session: only an operation's own progress may reset its failure count.
   Local disk errors must not surface as `IOException` in there, that counts as network trouble (`SanabiDiskException`).
 - **`SanabiFileDownloader`** — engines, modules and content zips: parallel HTTP ranges, with a journal next to the partial
-  file in `LauncherPaths.SanabiDownloadsPath` so it resumes after a restart.
+  file in `LauncherPaths.SanabiDownloadsPath` so it resumes after a restart. `singleRequest` is for game servers, see below.
 - **`Updater.SanabiDownload.cs`** — manifest-based content. `SanabiPrefetchContentAsync` downloads blobs in parallel and
   commits them about every second *before* the upstream transaction that installs the version, which then finds nothing
-  missing. `BatchQueue` shuffles files and lets idle connections steal work, as file sizes are unknown and very uneven.
-  Self-hosting game servers (`Acz`) get few connections: they only handle 5 requests at once by default.
+  missing. `BatchQueue` spreads files randomly over batches and lets idle connections steal work, as file sizes are unknown
+  and very uneven. Indices inside a request are always ascending.
+- **Content from a game server looks like vanilla's download** (`SanabiContentSource` decides): one connection, one request
+  for all missing files, or one `GET` without `Range` for `client.zip`. After a failure it asks again, one request at a
+  time, only for what is still missing.
+- **As in vanilla**, `OPTIONS` is sent after reading the manifest and only if files are missing, and there are no conditional
+  requests (`If-None-Match`).
 - **`SanabiNetworkWatcher`** — hooked into `HappyEyeballsHttp`. Closes connections whose local address disappeared (VPN
   went down), remembers working DNS answers, avoids addresses that connect but never answer.
 - **`SanabiDownloadPriority`** — while a download runs with `SanabiCVars.PrioritiseDownloads` on, new background traffic
@@ -424,8 +440,8 @@ Current members:
 - **`SpoofingSeed`** (`long`, a bit-reinterpreted `ulong`) — the seed the HWID spoofer
   ([`HwidPatch`](Sanabi.Framework/Game/Patches/HwidPatch.cs)) and the spoofed fingerprint derive from. Per-account
   so each account presents its own stable-but-distinct HWID.
-- **`ShouldRegenerateSeed`** (`bool`) — when set, a fresh `SpoofingSeed` is generated the next time the account
-  becomes active, then cleared.
+- **`ShouldRegenerateSeed`** (`bool`) — when set, a fresh `SpoofingSeed` is generated the next time the account's settings
+  are loaded (when it becomes active, or before the first request of its own), then cleared.
 - **`AuthServers`** (`string`) — the account's auth-server URL set (vertical-bar-separated sets, comma-separated
   fallbacks); a sentinel default (`AuthServersDefaultSerializedNullEscapeValue`) means "unset, use the default".
 - **`ProxyProfile`** (`string`) — id of the proxy profile the account uses; empty (or a deleted id) means none. The

@@ -47,7 +47,7 @@ public sealed class SanabiUpstreamMimicryTest
         // The whole point is to look vanilla: the request must go to upstream's host, not the fork's.
         Assert.That(SanabiUpstreamMimicry.UpstreamStartupRequests, Is.Not.Empty);
         Assert.That(
-            SanabiUpstreamMimicry.UpstreamStartupRequests,
+            SanabiUpstreamMimicry.UpstreamStartupRequests.Select(urls => urls.Urls[0]),
             Has.All.Contains("launcher-data.cdn.spacestation14.com"));
     }
 
@@ -63,7 +63,8 @@ public sealed class SanabiUpstreamMimicryTest
 
         Assert.That(
             handler.Requests.Select(u => u.ToString()),
-            Is.EquivalentTo(SanabiUpstreamMimicry.UpstreamStartupRequests));
+            Is.EqualTo(new[] { "https://launcher-data.cdn.spacestation14.com/info.json" }),
+            "The fallback host is only for when the main one doesn't answer.");
     }
 
     /// <summary>
