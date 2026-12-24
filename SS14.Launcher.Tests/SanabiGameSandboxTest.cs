@@ -386,6 +386,52 @@ public sealed class SanabiGameSandboxTest
     private static void SetField(object target, string name, object value)
         => target.GetType().GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(target, value);
 
+    [Test]
+    public async Task AsksTheLauncherToOpenThings()
+    {
+        var data = Path.Combine(_directory, "share", "Space Station 14", "data");
+        var asked = new List<string>();
+        var startInfo = await PrepareAsync($$"""
+            xdg-open 'https://example.com/a?b=c d'; sleep 0.3
+            mkdir -p '{{data}}/replays'; cd '{{data}}/replays' && xdg-open .; sleep 0.3
+            xdg-open /etc; sleep 0.3
+            "$SS14_LAUNCHER_PATH" --commands :RedialWait R{{Hex("full")}} C{{Hex("ss14://other.example.com:1213")}}
+            sleep 0.5
+            """);
+        using var sandbox = await EnterAsync(startInfo, new SanabiSandboxRoutes(null, [], Proxy: null), _compositor);
+        sandbox.Requests.OpenRequested += request =>
+        {
+            asked.Add(request.Target);
+            // Never yes, that would really open it.
+            request.Answer(allow: false);
+        };
+        using var process = Process.Start(startInfo)!;
+        await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(20));
+
+        Assert.That(asked, Is.EqualTo(new[] { "https://example.com/a?b=c%20d", Path.Combine(data, "replays") }));
+        Assert.That(sandbox.Requests.Redial, Is.EqualTo((new Uri("ss14://other.example.com:1213"), "full")));
+    }
+
+    [Test]
+    public async Task HasASoundServerOnlyIfTheUserDoes()
+    {
+        const string script = "[ -S \"$XDG_RUNTIME_DIR/pulse/native\" ] && echo sound; echo $ALSOFT_DRIVERS";
+        var before = Environment.GetEnvironmentVariable("PULSE_SERVER");
+        try
+        {
+            Environment.SetEnvironmentVariable("PULSE_SERVER", "unix:" + _compositor.Path);
+            Assert.That(await RunAsync(script), Is.EqualTo("sound\npulse,null\n"));
+            Environment.SetEnvironmentVariable("PULSE_SERVER", "unix:/nonexistent");
+            Assert.That(await RunAsync(script), Is.EqualTo("null\n"));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("PULSE_SERVER", before);
+        }
+    }
+
+    private static string Hex(string text) => Convert.ToHexString(Encoding.UTF8.GetBytes(text));
+
     private static async Task AssertRefusedAsync(Func<Task> launch, string reason)
     {
         var exception = await Task.Run(() => Assert.ThrowsAsync<SanabiSandboxException>(() => launch()));
@@ -418,7 +464,7 @@ public sealed class SanabiGameSandboxTest
     }
 
     private static Task<SanabiGameSandbox> EnterAsync(ProcessStartInfo startInfo, SanabiSandboxRoutes routes, FakeCompositor compositor)
-        => SanabiGameSandbox.EnterAsync(startInfo, routes, pipeNames: [], GamePort, withMods: false, compositor.Path);
+        => SanabiGameSandbox.EnterAsync(startInfo, routes, pipeNames: [], GamePort, serverHost: null, withMods: false, compositor.Path);
 
     private async Task<ProcessStartInfo> PrepareAsync(string script)
     {

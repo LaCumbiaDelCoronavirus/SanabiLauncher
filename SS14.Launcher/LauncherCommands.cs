@@ -31,6 +31,10 @@ public class LauncherCommands
 
     private void ActivateWindow()
     {
+        // Hidden while a sandboxed game runs that outlives the window.
+        if (_windowVm.Control is { IsVisible: false } window)
+            window.Show();
+
         // This may not work, but let's try anyway...
         // In particular keep in mind:
         // https://github.com/AvaloniaUI/Avalonia/issues/2398

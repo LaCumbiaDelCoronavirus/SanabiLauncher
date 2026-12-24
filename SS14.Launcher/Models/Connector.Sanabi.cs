@@ -100,6 +100,7 @@ public partial class Connector
             ConfigPipeCancel.Cancel();
             ConfigPipeCancel.Dispose();
             Sandbox?.Dispose();
+            SandboxedGame?.Dispose();
         }
     }
 

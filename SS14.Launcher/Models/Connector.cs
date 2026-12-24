@@ -396,6 +396,9 @@ public partial class Connector : ReactiveObject
         }
 
         Status = ConnectionStatus.ClientExited;
+
+        if (session.SandboxedGame is { } sandboxedGame)
+            sandboxedGame.LauncherNeeded = failure != null || await RedialFromSandboxAsync(session.Sandbox!);
     }
 
     /// <exception cref="ConnectException">The active proxy profile isn't working.</exception>

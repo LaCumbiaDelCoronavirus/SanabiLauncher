@@ -227,9 +227,19 @@ tab-sanabi-regenerate-seed = Сгенерировать новый seed акка
 # Strings for the "Sanabi" tab
 tab-sanabi-heading-misc = Разное
 # Strings for the "Sanabi" tab
+sandbox-open-window-title = Space Station 14
+# Strings for the sandboxed game's requests
+sandbox-open-question-link = Игра хочет открыть эту ссылку в вашем браузере:
+# Strings for the sandboxed game's requests
+sandbox-open-question-folder = Игра хочет открыть эту папку:
+# Strings for the sandboxed game's requests
+sandbox-open-button-open = Открыть
+# Strings for the sandboxed game's requests
+sandbox-open-button-ignore = Игнорировать
+# Strings for the "Sanabi" tab
 tab-sanabi-sandbox-game = Запускать игру в песочнице (экспериментально)
 # Strings for the "Sanabi" tab
-tab-sanabi-sandbox-game-desc = Не даёт игре доступа к вашим файлам, другим программам и локальной сети, даже если её взломает сервер. Нужны Wayland и пакет «bubblewrap»; без них игра не запустится. В песочнице нет звука, не открываются ссылки, серверы не могут перенаправить вас на другой сервер, а закрытие лаунчера закрывает игру.
+tab-sanabi-sandbox-game-desc = Не даёт игре доступа к вашим файлам, другим программам и локальной сети, даже если её взломает сервер. Нужны Wayland и пакет «bubblewrap»; без них игра не запустится. Игра может воспроизводить звук, но не использовать микрофон, и спрашивает перед открытием ссылок. Если закрыть лаунчер, он продолжит работать скрытно, пока игра не завершится.
 # Strings for the "Sanabi" tab
 tab-sanabi-start-on-login-menu = Запускать лаунчер на экране входа
 # Strings for the "Sanabi" tab

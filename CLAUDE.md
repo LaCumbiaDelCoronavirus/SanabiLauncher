@@ -132,14 +132,19 @@ code is in `SS14.Launcher/Models/SanabiSandbox/`, launcher process only.
 - **Processes**: launcher → `bwrap` (empty network) → the launcher's own executable as `SanabiSandboxHost` → `bwrap`
   (everything else) → loader. The host forwards the game's loopback traffic over Unix sockets to `SanabiSandboxNetwork` in
   the launcher, which only lets it reach the game server and the auth server, through the game proxy if there is one. A
-  server must not be able to name an address on the local network. No launcher means no network, so the game closes with it.
+  server must not be able to name an address on the local network. No launcher means no network, so the game ends with it:
+  closing the window only hides it while a sandboxed game runs (`MainWindow.Sanabi.cs`).
 - **Wayland only**, and through a security context (`SanabiWaylandContext`), as desktops let normal clients type into other
   windows or record the screen. X11 can't be made safe.
-- **No sound yet**: PipeWire's and PulseAudio's sockets also allow recording. OpenAL gets its silent device, since the engine
-  crashes without any.
+- **Sound goes through a filter** (`SanabiSandboxAudio`, in the host), as the sound server also lets clients record and load
+  modules. It passes on a list of commands and refuses the rest, except for the server info: it answers that itself, because
+  OpenAL crashes when refused. Without a sound server OpenAL gets its silent device, since the engine crashes without any.
+- **Requests** (`SanabiSandboxRequests`): `xdg-open` and the launcher are scripts in the sandbox that write to a pipe. Links
+  and the game's own folder open only after the user agreed. Going to another server is done once the game closed. Treat
+  every line as an attacker's.
 
-`SanabiGameSandboxTest` tries to get out with shell scripts. The engine isn't in there, so after changing what the game can
-see, also start a real server's content in the sandbox.
+`SanabiGameSandboxTest` tries to get out with shell scripts, `SanabiSandboxFilterTest` covers sound and requests. The engine
+isn't in there, so after changing what the game can see or ask for, also start a real server's content in the sandbox.
 
 ### Footprint
 

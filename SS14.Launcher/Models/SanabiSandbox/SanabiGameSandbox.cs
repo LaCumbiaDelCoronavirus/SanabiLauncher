@@ -25,7 +25,8 @@ namespace SS14.Launcher.Models.SanabiSandbox;
 ///         <see cref="SanabiSandboxRoutes"/> allows it. If any part can't be set up, the launch fails.
 ///
 ///     What the game can still get at: the login token of the account that is playing, its own settings and replays, and
-///         the graphics driver. It has no sound, can't open links, and can't restart itself to switch servers.
+///         the graphics driver. It can play sound but not record any, see <see cref="SanabiSandboxAudio"/>, and has to ask
+///         to open links and switch servers, see <see cref="SanabiSandboxRequests"/>.
 /// </summary>
 internal sealed class SanabiGameSandbox : IDisposable
 {
@@ -69,6 +70,7 @@ internal sealed class SanabiGameSandbox : IDisposable
     private SanabiWaylandContext? _wayland;
     private SanabiSandboxNetwork? _network;
     private SqliteConnection? _content;
+    private string? _soundServer;
     private int? _registeredProcess;
 
     /// <summary>
@@ -81,6 +83,11 @@ internal sealed class SanabiGameSandbox : IDisposable
         Port = SocksPort,
     };
 
+    /// <summary>
+    ///     What the game asks the launcher to do.
+    /// </summary>
+    public SanabiSandboxRequests Requests { get; private set; } = null!;
+
     private SanabiGameSandbox(string directory)
     {
         _directory = directory;
@@ -92,6 +99,7 @@ internal sealed class SanabiGameSandbox : IDisposable
     /// </summary>
     /// <param name="pipeNames">The named pipes the game may connect to.</param>
     /// <param name="udpPort">The port on 127.0.0.1 that the game expects its server on.</param>
+    /// <param name="serverHost">The host that the user connected to, if any.</param>
     /// <param name="withMods">Whether the game loads the user's mods.</param>
     /// <param name="compositorSocket">Defaults to the one of this session.</param>
     /// <exception cref="SanabiSandboxException">The sandbox can't be set up. Don't start the game then.</exception>
@@ -100,6 +108,7 @@ internal sealed class SanabiGameSandbox : IDisposable
         SanabiSandboxRoutes routes,
         IEnumerable<string> pipeNames,
         int? udpPort,
+        string? serverHost,
         bool withMods,
         string? compositorSocket = null,
         CancellationToken cancel = default)
@@ -124,15 +133,18 @@ internal sealed class SanabiGameSandbox : IDisposable
         {
             sandbox._wayland = SanabiWaylandContext.Create(compositorSocket, directory);
             sandbox._network = await SanabiSandboxNetwork.StartAsync(directory, routes, cancel);
+            sandbox._soundServer = SanabiSandboxAudio.FindServerSocket();
+            sandbox.Requests = new SanabiSandboxRequests(directory, Path.Combine(GetGameDataDirectory(), "data"), serverHost);
             sandbox.OpenContent(startInfo.Environment["SS14_LOADER_CONTENT_DB"]);
 
             var plan = new SanabiSandboxPlan
             {
                 Bubblewrap = bubblewrap,
                 Arguments = sandbox.BuildArguments(startInfo, pipeNames, runtimeDirectory, withMods),
-                Environment = BuildEnvironment(startInfo),
+                Environment = sandbox.BuildEnvironment(startInfo),
                 UdpPort = udpPort,
                 SocksPort = SocksPort,
+                SoundServer = sandbox._soundServer,
                 LauncherNetwork = SanabiSandboxHost.GetNetworkNamespace(),
             };
 
@@ -307,7 +319,7 @@ internal sealed class SanabiGameSandbox : IDisposable
         }
 
         // The user's settings and replays. These are data to the engine, it runs nothing from there.
-        var gameData = GetGameDataDirectory(home);
+        var gameData = GetGameDataDirectory();
         var userData = Path.Combine(gameData, "data");
         Directory.CreateDirectory(userData);
         arguments.AddRange(["--bind", userData, userData]);
@@ -330,6 +342,14 @@ internal sealed class SanabiGameSandbox : IDisposable
         }
 
         arguments.AddRange(["--ro-bind", _wayland!.SocketPath, Path.Combine(runtimeDirectory, GameWaylandDisplay)]);
+        if (_soundServer != null)
+        {
+            var soundDirectory = Path.Combine(runtimeDirectory, "pulse");
+            arguments.AddRange(["--perms", "0700", "--dir", soundDirectory]);
+            arguments.AddRange(["--ro-bind", Path.Combine(_directory, SanabiSandboxAudio.SocketName), Path.Combine(soundDirectory, "native")]);
+        }
+
+        arguments.AddRange(Requests.GetMountArguments());
 
         // The folders that were created to put all this in.
         arguments.AddRange(["--remount-ro", "/"]);
@@ -367,7 +387,7 @@ internal sealed class SanabiGameSandbox : IDisposable
     /// <summary>
     ///     The path without any links in it. .NET only resolves the last part of a path.
     /// </summary>
-    private static string ResolveLinks(string path)
+    internal static string ResolveLinks(string path)
     {
         var resolved = "/";
         foreach (var part in path.Split('/', StringSplitOptions.RemoveEmptyEntries))
@@ -385,9 +405,10 @@ internal sealed class SanabiGameSandbox : IDisposable
     ///     The same as the engine's <c>UserDataDir.GetRootUserDataDir</c>, with the name that nearly all servers leave as
     ///         it is. One that changes it gets a folder that is gone after the game exits.
     /// </summary>
-    private static string GetGameDataDirectory(string home)
+    private static string GetGameDataDirectory()
         => Path.Combine(
-            Environment.GetEnvironmentVariable("XDG_DATA_HOME") ?? Path.Combine(home, ".local", "share"),
+            Environment.GetEnvironmentVariable("XDG_DATA_HOME") ??
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "share"),
             "Space Station 14");
 
     /// <summary>
@@ -403,7 +424,7 @@ internal sealed class SanabiGameSandbox : IDisposable
         return path;
     }
 
-    private static Dictionary<string, string> BuildEnvironment(ProcessStartInfo startInfo)
+    private Dictionary<string, string> BuildEnvironment(ProcessStartInfo startInfo)
     {
         // Not everything the launcher has: people keep access tokens in theirs.
         var environment = startInfo.Environment
@@ -412,13 +433,13 @@ internal sealed class SanabiGameSandbox : IDisposable
                             EnvironmentPrefixes.Any(prefix => pair.Key.StartsWith(prefix, StringComparison.Ordinal))))
             .ToDictionary(pair => pair.Key, pair => pair.Value!);
 
-        environment["PATH"] = "/usr/bin:/bin";
+        environment["PATH"] = $"{SanabiSandboxRequests.MountedProgramDirectory}:/usr/bin:/bin";
+        environment["SS14_LAUNCHER_PATH"] = SanabiSandboxRequests.MountedLauncherPath;
         environment["WAYLAND_DISPLAY"] = GameWaylandDisplay;
         environment["XDG_SESSION_TYPE"] = "wayland";
 
-        // OpenAL's silent device. PipeWire and PulseAudio would also let the game record, and the engine crashes if there's
-        // no device at all.
-        environment["ALSOFT_DRIVERS"] = "null";
+        // "null" is a silent device. The engine crashes if there's none at all.
+        environment["ALSOFT_DRIVERS"] = _soundServer != null ? "pulse,null" : "null";
 
         // It would be on the desktop, which doesn't exist here.
         if (environment.ContainsKey("HARMONY_DEBUG"))
@@ -456,6 +477,7 @@ internal sealed class SanabiGameSandbox : IDisposable
     {
         // Ends the game too, should it still be running.
         _network?.Dispose();
+        Requests?.Dispose();
         _wayland?.Dispose();
 
         try

@@ -27,6 +27,9 @@ internal sealed class SanabiSandboxPlan
     public int? UdpPort { get; set; }
     public int SocksPort { get; set; }
 
+    /// <summary>The socket of the sound server, or null for no sound.</summary>
+    public string? SoundServer { get; set; }
+
     /// <summary>The network that the game must not be in.</summary>
     public string LauncherNetwork { get; set; } = "";
 }
@@ -85,6 +88,15 @@ internal static class SanabiSandboxHost
         var socksListener = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
         socksListener.Bind(new IPEndPoint(IPAddress.Loopback, plan.SocksPort));
         socksListener.Listen(16);
+
+        if (plan.SoundServer is { } soundServer)
+        {
+            // Here rather than in the launcher, whose user interface could make the sound stutter.
+            var soundListener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+            soundListener.Bind(new UnixDomainSocketEndPoint(Path.Combine(directory, SanabiSandboxAudio.SocketName)));
+            soundListener.Listen(4);
+            _ = Task.Run(() => SanabiSandboxAudio.RunAsync(soundListener, soundServer, cancel.Token));
+        }
 
         var startInfo = new ProcessStartInfo(plan.Bubblewrap) { UseShellExecute = false, RedirectStandardInput = true };
         startInfo.ArgumentList.Add("--seccomp");

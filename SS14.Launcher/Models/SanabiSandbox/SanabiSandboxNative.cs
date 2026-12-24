@@ -41,6 +41,40 @@ internal static unsafe class SanabiSandboxNative
     [DllImport("libc", EntryPoint = "open", SetLastError = true)]
     private static extern int Open([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags);
 
+    [DllImport("libc", EntryPoint = "mkfifo", SetLastError = true)]
+    private static extern int MakeFifo([MarshalAs(UnmanagedType.LPUTF8Str)] string path, uint mode);
+
+    [DllImport("libc", EntryPoint = "write", SetLastError = true)]
+    private static extern nint Write(int descriptor, void* data, nuint length);
+
+    [DllImport("libc", EntryPoint = "close")]
+    private static extern int Close(int descriptor);
+
+    /// <summary>
+    ///     Creates a named pipe that only this user can use. Unlike .NET's ones it's a file that a shell can write to.
+    /// </summary>
+    public static void CreatePipe(string path)
+    {
+        const uint userReadWrite = 0x180;
+        if (MakeFifo(path, userReadWrite) != 0)
+            throw new IOException($"Couldn't create {path}: error {Marshal.GetLastPInvokeError()}");
+    }
+
+    /// <summary>
+    ///     Writes an empty line to a pipe. If it's full, its reader isn't waiting for anything.
+    /// </summary>
+    public static void WakePipe(string path)
+    {
+        const int readWrite = 2, nonBlocking = 0x800;
+        var descriptor = Open(path, readWrite | nonBlocking);
+        if (descriptor < 0)
+            return;
+
+        var line = (byte)'\n';
+        Write(descriptor, &line, 1);
+        Close(descriptor);
+    }
+
     /// <summary>
     ///     Opens a file read-only so that child processes inherit it, which .NET's own handles never are.
     /// </summary>

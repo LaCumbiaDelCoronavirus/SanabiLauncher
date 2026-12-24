@@ -142,8 +142,13 @@ tab-sanabi-send-hwid-desc = When connecting to a server, willingly send HWID to 
 tab-sanabi-seed-desc = Seed to use when generating spoofed HWID and spoofed fingerprint. This is interpreted as an unsigned 64-bit integer [ulong]; it is 20 digits at maximum.
 tab-sanabi-regenerate-seed = Regenerate account seed
 tab-sanabi-heading-misc = Misc.
+sandbox-open-window-title = Space Station 14
+sandbox-open-question-link = The game wants to open this link in your browser:
+sandbox-open-question-folder = The game wants to open this folder:
+sandbox-open-button-open = Open
+sandbox-open-button-ignore = Ignore
 tab-sanabi-sandbox-game = Run the game in a sandbox (experimental)
-tab-sanabi-sandbox-game-desc = Keeps the game away from your files, other programs and local network, even if a server hacks it. Needs Wayland and the "bubblewrap" package; the game won't start without them. In the sandbox there is no sound, links don't open, servers can't move you to another server, and closing the launcher closes the game.
+tab-sanabi-sandbox-game-desc = Keeps the game away from your files, other programs and local network, even if a server hacks it. Needs Wayland and the "bubblewrap" package; the game won't start without them. The game can play sound but not use your microphone, and asks before opening links. If you close the launcher, it keeps running hidden until the game exits.
 tab-sanabi-start-on-login-menu = Start launcher on login menu
 tab-sanabi-start-on-login-menu-desc = Should the launcher start on the login menu (where no external API has yet been queried) or on the homepage (where hub API is likely to be queried). Useless 98% of the time.
 # Server-ping controls were permanently removed: launcher-originated pings before connecting are a detection vector.
