@@ -33,9 +33,37 @@ public sealed class SanabiServerListViewTest
         Assert.That(Rows(window), Has.Count.InRange(5, 60));
 
         // Negative control: without virtualization there is a row for every server.
-        List(window).Classes.Remove("Virtualized");
+        List(window).IsVirtualized = false;
         window.UpdateLayout();
         Assert.That(Rows(window), Has.Count.EqualTo(Servers));
+        window.Close();
+    }
+
+    [AvaloniaTest]
+    public async Task ScreenIsFilledAFewRowsAtATime()
+    {
+        var (window, viewModel) = Start(new SanabiRecordingHttpHandler(request => Answer(request, Servers)));
+        await WaitFor(() => viewModel.ServersTab.SearchedServers.Count == Servers);
+        viewModel.SelectTabServers();
+        window.UpdateLayout();
+        Assert.That(Rows(window), Has.Count.InRange(1, SanabiServerRows.RowsPerStep));
+
+        // Until idle.
+        Dispatcher.UIThread.RunJobs();
+        window.UpdateLayout();
+        var rows = Rows(window);
+        Assert.Multiple(() =>
+        {
+            Assert.That(rows, Has.Count.GreaterThan(SanabiServerRows.RowsPerStep));
+            Assert.That(rows.Select(row => row.DataContext),
+                Is.EquivalentTo(viewModel.ServersTab.SearchedServers.Take(rows.Count)));
+            Assert.That(rows.Select(row => ((ServerEntryViewModel)row.DataContext!).IsActive), Has.All.True);
+        });
+
+        // Twice, as the length of the list is only an estimate at first.
+        Scroll(window, 1_000_000);
+        Scroll(window, 1_000_000);
+        Assert.That(Rows(window).Select(row => row.DataContext), Has.Member(viewModel.ServersTab.SearchedServers[^1]));
         window.Close();
     }
 

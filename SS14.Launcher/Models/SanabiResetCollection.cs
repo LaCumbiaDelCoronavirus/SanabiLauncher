@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
+using System.Linq;
 
 namespace SS14.Launcher.Models;
 
@@ -20,5 +21,20 @@ public sealed class SanabiResetCollection<T> : ObservableCollection<T>
         }
 
         OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+    }
+
+    public void AddRange(IEnumerable<T> items)
+    {
+        var added = items.ToList();
+        if (added.Count == 0)
+            return;
+
+        var index = Count;
+        foreach (var item in added)
+        {
+            Items.Add(item);
+        }
+
+        OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Add, added, index));
     }
 }

@@ -325,6 +325,7 @@ internal static class Program
             .UsePlatformDetect()
             // Must stay in front of UseReactiveUI: these callbacks run in order, and the services use ReactiveUI too.
             .AfterPlatformServicesSetup(_ => loading.GetAwaiter().GetResult())
+            .AfterPlatformServicesSetup(_ => SanabiFontFallbackCache.Install())
             .With(new FontManagerOptions
             {
                 // Necessary workaround for #84 on Linux

@@ -4,6 +4,8 @@
   <PropertyGroup>
     <IsPackable>false</IsPackable>
     <Nullable>enable</Nullable>
+    <!-- For a fake IFontManagerImpl -->
+    <AvaloniaAccessUnstablePrivateApis>true</AvaloniaAccessUnstablePrivateApis>
   </PropertyGroup>
 
   <!-- Apart from SS14.Launcher.Tests, which has tests that need there to be no Avalonia application in the process. -->

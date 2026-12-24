@@ -13,6 +13,8 @@
     <NoWarn>CA1416</NoWarn>
     <!-- Collecting profiles costs more than it gains in a program that mostly waits for the user. Launcher process only. -->
     <TieredPGO>false</TieredPGO>
+    <!-- For SanabiFontFallbackCache -->
+    <AvaloniaAccessUnstablePrivateApis>true</AvaloniaAccessUnstablePrivateApis>
   </PropertyGroup>
   <PropertyGroup Condition="$([MSBuild]::IsOSPlatform('FreeBSD'))">
     <UseSystemSqlite>True</UseSystemSqlite>

@@ -19,6 +19,7 @@ using SS14.Launcher.Models.Data;
 using SS14.Launcher.Models.SanabiProxy;
 using SS14.Launcher.Tests;
 using SS14.Launcher.UiTests;
+using SS14.Launcher.Utility;
 using SS14.Launcher.ViewModels;
 using SS14.Launcher.ViewModels.MainWindowTabs;
 using SS14.Launcher.Views;
@@ -44,6 +45,7 @@ public static class SanabiUiTestApp
             {
                 DefaultFamilyName = "avares://SS14.Launcher/Assets/Fonts/noto_sans/*.ttf#Noto Sans",
             })
+            .AfterPlatformServicesSetup(_ => SanabiFontFallbackCache.Install())
             .UseReactiveUI();
 
     /// <summary>

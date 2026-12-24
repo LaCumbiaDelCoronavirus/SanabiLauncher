@@ -170,8 +170,18 @@ public sealed class ServerListCache : ReactiveObject, IServerSource
 
             // Don't rebuild the list for every hub if the next one is there already.
             if (servers.Count != 0 && i + 1 < requests.Count && !requests[i + 1].Request.IsCompleted)
+            {
+                await PrepareFonts(servers);
+                if (refresh != _refreshCancel)
+                    return;
+
                 Publish(servers);
+            }
         }
+
+        await PrepareFonts(servers);
+        if (refresh != _refreshCancel)
+            return;
 
         Publish(servers);
 
@@ -184,6 +194,12 @@ public sealed class ServerListCache : ReactiveObject, IServerSource
         else
             Status = RefreshListStatus.Updated;
     }
+
+    /// <summary>
+    ///     Server names are full of emoji and other scripts. Finding fonts for them while the list is shown would freeze it.
+    /// </summary>
+    private static Task PrepareFonts(List<ServerStatusData> servers)
+        => SanabiFontFallbackCache.Instance?.PrepareAsync(servers.Select(server => server.Name)) ?? Task.CompletedTask;
 
     private void Publish(List<ServerStatusData> servers)
     {

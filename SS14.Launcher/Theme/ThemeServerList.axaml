@@ -85,7 +85,8 @@
                 </StackPanel>
 
                 <Grid RowDefinitions="Auto,Auto,Auto">
-                  <mwt:SanabiServerRows Grid.Column="0" Grid.Row="0" ItemsSource="{TemplateBinding List}" Classes="ServerList"
+                  <mwt:SanabiServerRows Grid.Column="0" Grid.Row="0" Servers="{TemplateBinding List}" Classes="ServerList"
+                                        IsVirtualized="{TemplateBinding IsVirtualized}"
                                         IsEnabled="{TemplateBinding IsListCurrent}" />
                   <TextBlock Grid.Column="0" Grid.Row="1" IsVisible="{TemplateBinding ListText,Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                              TextAlignment="Center"
@@ -111,16 +112,5 @@
 
   <Style Selector="ItemsControl.ServerList:disabled">
     <Setter Property="Opacity" Value="0.4" />
-  </Style>
-
-  <!-- Only creates the rows in view.
-       Footprint: not for favorites. A row out of view isn't listening, so an open favorite would no longer ask its server
-       for /info after a refresh, which vanilla always does. Hub servers never owe a request while out of view. -->
-  <Style Selector="mwt|ServerList.Virtualized /template/ ItemsControl.ServerList">
-    <Setter Property="ItemsPanel">
-      <ItemsPanelTemplate>
-        <VirtualizingStackPanel />
-      </ItemsPanelTemplate>
-    </Setter>
   </Style>
 </Styles>

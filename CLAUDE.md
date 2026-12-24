@@ -162,8 +162,12 @@ Opening the launcher and using it on a slow computer or connection is treated as
 - Startup reads settings with `SanabiSqliteReader`; Dapper generates code at runtime, so call `SanabiDapperSetup.Ensure()`
   where it's first used instead. `content.db` opens in the background: await `ContentManager.EnsureInitializedAsync()`.
 - The window never waits for a request. `ServerListCache` shows hubs as they answer, but strictly in priority order.
-- UI that is rarely shown goes into a `SanabiDeferred`. The Servers tab only has rows for what's in view (`SanabiServerRows`).
-  Favorites deliberately don't: an open one must keep asking for `/info` after a refresh, as in vanilla.
+- UI that is rarely shown goes into a `SanabiDeferred`. The Servers tab only has rows for what's in view, and builds them
+  a few at a time (`SanabiServerRows`). Favorites deliberately don't: an open one must keep asking for `/info` after a
+  refresh, as in vanilla.
+- Emoji and other scripts need a font lookup in the system, slow enough to freeze the list. `SanabiFontFallbackCache` remembers
+  them, and `ServerListCache` has it look up the server names in the background before they are shown. Benchmark lists with
+  realistic names: plain English ones hide this.
 - Only `App` creates a `MainWindowViewModel`. A second one doubles the requests every favorite gets.
 
 ### The patch-entry model

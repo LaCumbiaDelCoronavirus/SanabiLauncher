@@ -72,6 +72,22 @@ public sealed partial class ServerList : TemplatedControl
         set => SetValue(IsListCurrentProperty, value);
     }
 
+    public static readonly StyledProperty<bool> IsVirtualizedProperty =
+        AvaloniaProperty.Register<ServerList, bool>(nameof(IsVirtualized));
+
+    /// <summary>
+    ///     Only creates the rows in view, a few at a time.
+    /// </summary>
+    /// <remarks>
+    ///     Footprint: not for favorites. A row out of view isn't listening, so an open favorite would no longer ask its
+    ///         server for /info after a refresh, which vanilla always does. Hub servers never owe a request while out of view.
+    /// </remarks>
+    public bool IsVirtualized
+    {
+        get => GetValue(IsVirtualizedProperty);
+        set => SetValue(IsVirtualizedProperty, value);
+    }
+
     private readonly Dictionary<string, SanabiColumnWidth> _columnWidths = new();
 
     internal SanabiColumnWidth EnsureColumnWidth(string column)
