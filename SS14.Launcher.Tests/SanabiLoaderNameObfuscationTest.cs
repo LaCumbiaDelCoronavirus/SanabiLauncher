@@ -28,6 +28,9 @@ public sealed class SanabiLoaderNameObfuscationTest
             Assert.That(ForkNaming.EntryTypeName(), Is.EqualTo("Sanabi.Framework.Bootstrap.SanabiLoaderEntry"));
             // A wrong byte here would silently stop the loader scrubbing HARMONY_DEBUG on redial (a Harmony tell).
             Assert.That(ForkNaming.RedialScrubEnvName(), Is.EqualTo("HARMONY_DEBUG"));
+            // A wrong byte here would make the on-demand dependency resolver never match, so 0Harmony would never
+            // resolve and every patch-enabled run would throw FileNotFoundException instead of starting.
+            Assert.That(ForkNaming.DependencyAssemblyName(), Is.EqualTo("0Harmony"));
         });
     }
 }

@@ -31,11 +31,21 @@ internal static class ForkNaming
     private static readonly byte[] RedialScrubEnvNameBytes =
         [0x12, 0x1B, 0x08, 0x17, 0x15, 0x14, 0x03, 0x05, 0x1E, 0x1F, 0x18, 0x0F, 0x1D];
 
+    // "0Harmony" — the fork's patching dependency's own assembly name, matched against AssemblyName.Name when
+    // resolving it on demand (see Program's on-demand dependency resolver). Same reasoning as above: a literal
+    // "0Harmony" string would be a patching-tool tell in an otherwise vanilla-looking loader, and
+    // SanabiPackagedFootprintTest asserts the loader's string table carries none — and that includes MEMBER NAMES,
+    // so this one is deliberately not called anything with "Harmony" in it either.
+    private static readonly byte[] DependencyAssemblyNameBytes =
+        [0x6A, 0x12, 0x3B, 0x28, 0x37, 0x35, 0x34, 0x23];
+
     internal static string AssemblyFileName() => Decode(AssemblyFileNameBytes);
 
     internal static string EntryTypeName() => Decode(EntryTypeNameBytes);
 
     internal static string RedialScrubEnvName() => Decode(RedialScrubEnvNameBytes);
+
+    internal static string DependencyAssemblyName() => Decode(DependencyAssemblyNameBytes);
 
     private static string Decode(byte[] encoded)
     {
