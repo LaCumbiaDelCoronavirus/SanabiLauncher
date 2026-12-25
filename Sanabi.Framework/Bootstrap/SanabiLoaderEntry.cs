@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using Sanabi.Framework.Data;
 using Sanabi.Framework.Game.Managers;
 using Sanabi.Framework.Game.Patches;
@@ -57,37 +58,49 @@ public static class SanabiLoaderEntry
         if (SanabiConfig.ProcessConfig.PatchRunLevel.HasFlag(PatchRunLevel.Engine) &&
             AssemblyManager.TryGetAssembly("Robust.Client", out _))
         {
-            // HarmonyManager.Initialise() is what actually loads 0Harmony: SS14.Loader resolves its packed
-            // resource lazily (ResolveHarmonyOnDemand in SS14.Loader/Program.cs), the first time something
-            // touches a HarmonyLib type, so a patching-disabled run never reaches this branch and never loads it
-            // at all. From the instant it IS loaded, hide it and patch the detection vectors before anything
-            // else runs — no other patch, reflection call or engine touch may happen in between.
-            //
-            // Why that ordering matters: RobustToolbox 297.0.5+ added a static constructor to
-            // Robust.Client.GameController (Robust.Client/GameController/GameController.Standalone.cs) that
-            // walks AppDomain.CurrentDomain.GetAssemblies() looking for an assembly literally named "0Harmony"
-            // (assembled from char literals there, not a string literal, so it won't show up in a strings/source
-            // scan of the engine) and, if it finds one, deliberately corrupts its own stack with an infinite
-            // unsafe write — crashing the whole process with STATUS_STACK_BUFFER_OVERRUN / AccessViolationException
-            // and no usable managed stack trace. GameController itself isn't touched until later (loader.Main()
-            // back in SS14.Loader runs well after this method returns), so as long as init-then-hide happens
-            // atomically here, its static constructor never gets a chance to observe 0Harmony unfiltered.
-            HarmonyManager.Initialise();
-            AssemblyHidingManager.HideBasicAssemblies();
-            AssemblyHidingManager.PatchDetectionVectors();
-
-            var modloader = ReflectionManager.GetTypeByQualifiedName("Robust.Shared.ContentPack.ModLoader", except: true);
-            PatchHelpers.PatchPrefixFalse(modloader.GetMethod("SetUseLoadContext")!);
-
-            PatchEntryAttributeManager.ProcessRunLevel(PatchRunLevel.Engine);
-            AssemblyManager.OnAssembliesFulfilled += handle.ContentRunLevelAct;
-
-            // Idk why this is after everything and it really shouldnt be but shit breaks if its not after everything. HEEELP
-            AssemblyManager.QueryAssemblies();
-            AssemblyManager.Subscribe();
+            InstallPatches(handle);
         }
 
         return handle;
+    }
+
+    // Not inlined on purpose. SS14.Loader resolves 0Harmony's packed resource lazily, on the first reference to a
+    //     HarmonyLib type (see ResolveDependencyOnDemand in SS14.Loader/Program.cs) — so a patching-disabled run is
+    //     meant to never load it at all. But a reference the JIT can see is enough to trigger that resolve, even if
+    //     the code is never executed: under full (non-tiered) JIT, the compiler may inline this method's small
+    //     callees (HarmonyManager.Initialise, PatchHelpers.PatchPrefixFalse) directly into InstallEngineHooks and
+    //     resolve their HarmonyLib references while compiling it — which would load 0Harmony even when this whole
+    //     branch is skipped. Tiered compilation (the .NET default) starts every method unoptimized and never does
+    //     this, but a launch with DOTNET_TieredCompilation=0 (or similar) would. NoInlining keeps this method's own
+    //     compilation — and therefore the load it can trigger — tied to actually calling it.
+    //
+    // From the instant 0Harmony IS loaded, hide it and patch the detection vectors before anything else runs — no
+    //     other patch, reflection call or engine touch may happen in between.
+    //
+    // Why that ordering matters: RobustToolbox 297.0.5+ added a static constructor to Robust.Client.GameController
+    //     (Robust.Client/GameController/GameController.Standalone.cs) that walks
+    //     AppDomain.CurrentDomain.GetAssemblies() looking for an assembly literally named "0Harmony" and, if it
+    //     finds one, deliberately corrupts its own stack with an infinite unsafe write — crashing the whole process
+    //     with STATUS_STACK_BUFFER_OVERRUN / AccessViolationException and no usable managed stack trace.
+    //     GameController itself isn't touched until later (loader.Main() back in SS14.Loader runs well after this
+    //     method returns), so as long as init-then-hide happens atomically here, its static constructor never gets
+    //     a chance to observe 0Harmony unfiltered.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void InstallPatches(EngineHookHandle handle)
+    {
+        HarmonyManager.Initialise();
+        AssemblyHidingManager.HideBasicAssemblies();
+        AssemblyHidingManager.PatchDetectionVectors();
+
+        var modloader = ReflectionManager.GetTypeByQualifiedName("Robust.Shared.ContentPack.ModLoader", except: true);
+        PatchHelpers.PatchPrefixFalse(modloader.GetMethod("SetUseLoadContext")!);
+
+        PatchEntryAttributeManager.ProcessRunLevel(PatchRunLevel.Engine);
+        AssemblyManager.OnAssembliesFulfilled += handle.ContentRunLevelAct;
+
+        // Idk why this is after everything and it really shouldnt be but shit breaks if its not after everything. HEEELP
+        AssemblyManager.QueryAssemblies();
+        AssemblyManager.Subscribe();
     }
 
     /// <summary>

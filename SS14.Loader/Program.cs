@@ -34,15 +34,15 @@ internal class Program
         //
         // pk1 (the fork's patching dependency) is deliberately NOT loaded here. It's resolved lazily, by
         // ResolveDependencyOnDemand below, only at the moment something in the fork actually touches one of its
-        // types — which only happens if patching ends up enabled (see HarmonyManager.Initialise() in
-        // SanabiLoaderEntry.InstallEngineHooks). A patching-disabled run therefore never loads it into the process
-        // at all. This isn't just tidiness: RobustToolbox 297.0.5+ added a static constructor to
-        // Robust.Client.GameController that walks AppDomain.CurrentDomain.GetAssemblies() looking for an assembly
-        // literally named "0Harmony" (built from char literals there too, so it won't show up in a strings scan of
-        // the engine either) and deliberately corrupts its own stack if it finds one — crashing the game with
-        // STATUS_STACK_BUFFER_OVERRUN and no usable managed stack trace. Never loading it when it isn't needed is a
-        // stronger guarantee against that than hiding it after the fact (see the matching comment in
-        // SanabiLoaderEntry).
+        // types — which only happens if patching ends up enabled (see SanabiLoaderEntry.InstallPatches, called
+        // only from inside its patching-enabled branch, and marked NoInlining precisely so the JIT can't resolve
+        // that reference on our behalf while patching is disabled). A patching-disabled run therefore never loads
+        // it into the process at all. This isn't just tidiness: RobustToolbox 297.0.5+ added a static constructor
+        // to Robust.Client.GameController that walks AppDomain.CurrentDomain.GetAssemblies() looking for an
+        // assembly literally named "0Harmony" and deliberately corrupts its own stack if it finds one — crashing
+        // the game with STATUS_STACK_BUFFER_OVERRUN and no usable managed stack trace. Never loading it when it
+        // isn't needed is a stronger guarantee against that than hiding it after the fact (see the matching
+        // comment in SanabiLoaderEntry).
         AssemblyLoadContext.Default.Resolving += ResolveDependencyOnDemand;
         var assembly = LoadPackedAssembly("pk0");
         return assembly.GetType(ForkNaming.EntryTypeName(), throwOnError: true)!;

@@ -48,7 +48,10 @@ public sealed class SanabiPackedAssemblyTest
             Assert.That(IsPeImage(pk1), Is.True, "pk1 should de-mask to a PE image (MZ header)");
         });
 
-        // Load into a collectible context in the same order the loader does: dependency first, then the fork.
+        // Load into a collectible context, dependency first then the fork. The real loader instead resolves the
+        // dependency lazily, on demand, only once something actually references it (see Program.ResolveDependencyOnDemand) —
+        // but loading it up front here is fine, since this test only checks that the two decode and resolve against
+        // each other correctly, not when the loader chooses to load them.
         var alc = new AssemblyLoadContext("packed-assembly-test", isCollectible: true);
         try
         {
