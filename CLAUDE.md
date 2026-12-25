@@ -140,6 +140,35 @@ Never add a code path that falls back to a direct connection when a proxy is dow
 - **Game HTTP** — `SanabiConfig.GameProxy` → `SanabiGameProxy.Apply` sets `HttpClient.DefaultProxy` in the game
   process before the engine starts (the engine's `HttpClientHolder` leaves `Proxy` unset, so it inherits this).
 
+### Game sandbox (Linux)
+
+With `SanabiCVars.SandboxGame` on (off by default), the game runs in a bubblewrap sandbox, because servers have repeatedly
+found ways out of the engine's own one. What it protects is the user's computer: files, other programs, local network. The
+code is in `SS14.Launcher/Models/SanabiSandbox/`, launcher process only.
+- **Fail closed**: whatever can't be set up throws `SanabiSandboxException` and the game doesn't start. Never fall back to
+  starting it without the sandbox. The settings show the same checks (`SanabiSandboxCheck`) when the option is turned on. The
+  check nests two sandboxes like the game's, as Ubuntu's AppArmor rules for bubblewrap only allow the outer one.
+- **Everything is denied unless listed.** If the game needs another file, add that one in `SanabiGameSandbox.AddMounts`, not
+  its folder. Writable mounts are for data only: never something that is run or loaded without the sandbox, like mods.
+- **Processes**: launcher → `bwrap` (empty network) → the launcher's own executable as `SanabiSandboxHost` → `bwrap`
+  (everything else) → loader. The host forwards the game's loopback traffic over Unix sockets to `SanabiSandboxNetwork` in
+  the launcher, which only lets it reach the game server and the auth server, through the game proxy if there is one. A
+  server must not be able to name an address on the local network. No launcher means no network, so the game ends with it:
+  closing the window only hides it while a sandboxed game runs (`MainWindow.Sanabi.cs`).
+- **Never X11 itself**: it lets every program type into the others and record the screen, and can't be made safe. On Wayland
+  the game gets a security context (`SanabiWaylandContext`), as desktops let normal clients do the same things. On X11 it
+  gets its own Wayland display, `cage` in a window (`SanabiNestedDisplay`). Cage doesn't know X11's keyboard layouts, so
+  they are passed on.
+- **Sound goes through a filter** (`SanabiSandboxAudio`, in the host), as the sound server also lets clients record and load
+  modules. It passes on a list of commands and refuses the rest, except for the server info: it answers that itself, because
+  OpenAL crashes when refused. Without a sound server OpenAL gets its silent device, since the engine crashes without any.
+- **Requests** (`SanabiSandboxRequests`): `xdg-open` and the launcher are scripts in the sandbox that write to a pipe. Links
+  and the game's own folder open only after the user agreed. Going to another server is done once the game closed. Treat
+  every line as an attacker's.
+
+`SanabiGameSandboxTest` tries to get out with shell scripts, `SanabiSandboxFilterTest` covers sound and requests. The engine
+isn't in there, so after changing what the game can see or ask for, also start a real server's content in the sandbox.
+
 ### Footprint
 
 For privacy, what SS14 infrastructure can see of the launcher should match the vanilla launcher: the official services

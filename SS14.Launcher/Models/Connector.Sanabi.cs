@@ -72,7 +72,7 @@ public partial class Connector
     /// <summary>
     ///     The state of one attempt to run a client, which can span two processes if <c>open</c> fails.
     /// </summary>
-    private sealed class ClientSession : IDisposable
+    private sealed partial class ClientSession : IDisposable
     {
         private readonly Stopwatch _runtime = Stopwatch.StartNew();
 
@@ -99,6 +99,8 @@ public partial class Connector
             Lifeline.Dispose();
             ConfigPipeCancel.Cancel();
             ConfigPipeCancel.Dispose();
+            Sandbox?.Dispose();
+            SandboxedGame?.Dispose();
         }
     }
 

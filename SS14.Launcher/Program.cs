@@ -25,6 +25,7 @@ using SS14.Launcher.Models.ServerStatus;
 using SS14.Launcher.Models.EngineManager;
 using SS14.Launcher.Models.Logins;
 using SS14.Launcher.Models.SanabiProxy;
+using SS14.Launcher.Models.SanabiSandbox;
 using SS14.Launcher.Utility;
 using TerraFX.Interop.Windows;
 using LogEventLevel = Serilog.Events.LogEventLevel;
@@ -43,6 +44,9 @@ internal static class Program
 #if DEBUG
         Console.OutputEncoding = Encoding.UTF8;
 #endif
+
+        if (SanabiSandboxHost.TryRun(args))
+            return;
 
 #if USE_SYSTEM_SQLITE
         SQLitePCL.raw.SetProvider(new SQLitePCL.SQLite3Provider_sqlite3());

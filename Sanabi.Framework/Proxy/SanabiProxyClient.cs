@@ -26,6 +26,7 @@ public sealed class SanabiProxyException : Exception
 public static class SanabiProxyClient
 {
     private const byte Socks5Version = 5;
+    private const byte Socks5CommandConnect = 1;
     private const byte Socks5CommandUdpAssociate = 3;
     private const byte Socks5MethodNoAuth = 0;
     private const byte Socks5MethodUserPass = 2;
@@ -49,6 +50,30 @@ public static class SanabiProxyClient
         {
             if (proxy.Protocol == SanabiProxyProtocol.Socks5)
                 await Socks5AuthenticateAsync(stream, proxy, cancel).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    ///     Opens a TCP connection to <paramref name="host"/> through a SOCKS5 proxy, which also looks the name up.
+    /// </summary>
+    /// <exception cref="SanabiProxyException">The proxy is unreachable or refused.</exception>
+    public static async Task<Stream> Socks5ConnectAsync(SanabiProxyEndpoint proxy, string host, int port, CancellationToken cancel)
+    {
+        if (proxy.Protocol != SanabiProxyProtocol.Socks5)
+            throw new SanabiProxyException($"SOCKS5 is required, not {proxy.Protocol}.");
+
+        var (_, stream) = await ConnectToProxyAsync(proxy, cancel).ConfigureAwait(false);
+
+        try
+        {
+            await Socks5AuthenticateAsync(stream, proxy, cancel).ConfigureAwait(false);
+            await Socks5CommandAsync(stream, Socks5CommandConnect, host, port, cancel).ConfigureAwait(false);
+            return stream;
+        }
+        catch
+        {
+            await stream.DisposeAsync().ConfigureAwait(false);
+            throw;
         }
     }
 

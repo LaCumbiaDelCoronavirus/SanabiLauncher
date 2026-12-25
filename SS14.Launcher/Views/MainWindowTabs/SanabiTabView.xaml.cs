@@ -12,6 +12,12 @@ public partial class SanabiTabView : UserControl
         UlongBox.AddHandler(TextInputEvent, OnSeedTextInput, RoutingStrategies.Tunnel);
     }
 
+    private async void CopySandboxCommand_OnClick(object? sender, RoutedEventArgs e)
+    {
+        if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
+            await clipboard.SetTextAsync(SandboxCommand.Text);
+    }
+
     // Vibecoded. there is some bug here that throws under some conditions but i forgot what and doesnt really seem to be often at all
     // This validates if input can be parsed to a ulong
     public void OnSeedTextInput(object? sender, TextInputEventArgs e)

@@ -1,0 +1,35 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:loc="clr-namespace:SS14.Launcher.Localization"
+        x:Class="SS14.Launcher.Views.SanabiSandboxOpenDialog"
+        Icon="{DynamicResource WindowIcon}"
+        Title="{loc:Loc sandbox-open-window-title}"
+        Width="500"
+        SizeToContent="Height"
+        CanResize="False"
+        Topmost="True"
+        Padding="4"
+        WindowStartupLocation="CenterScreen">
+  <StackPanel>
+    <TextBlock Name="Question"
+               TextWrapping="Wrap"
+               Margin="0 0 0 8"/>
+    <!-- All of it, however long: the interesting part of a misleading link is easy to push out of view. -->
+    <ScrollViewer MaxHeight="200">
+      <TextBlock Name="Target"
+                 TextWrapping="Wrap"
+                 FontFamily="Consolas,Cascadia Code,monospace"/>
+    </ScrollViewer>
+    <DockPanel Margin="0 12 0 0"
+               LastChildFill="False">
+      <Button DockPanel.Dock="Left"
+              Name="OpenButton"
+              Click="Open_OnClick"
+              Content="{loc:Loc sandbox-open-button-open}"/>
+      <Button DockPanel.Dock="Right"
+              Name="IgnoreButton"
+              Click="Ignore_OnClick"
+              Content="{loc:Loc sandbox-open-button-ignore}"/>
+    </DockPanel>
+  </StackPanel>
+</Window>

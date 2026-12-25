@@ -227,6 +227,40 @@ tab-sanabi-regenerate-seed = Сгенерировать новый seed акка
 # Strings for the "Sanabi" tab
 tab-sanabi-heading-misc = Разное
 # Strings for the "Sanabi" tab
+sandbox-open-window-title = Space Station 14
+# Strings for the sandboxed game's requests
+sandbox-open-question-link = Игра хочет открыть эту ссылку в вашем браузере:
+# Strings for the sandboxed game's requests
+sandbox-open-question-folder = Игра хочет открыть эту папку:
+# Strings for the sandboxed game's requests
+sandbox-open-button-open = Открыть
+# Strings for the sandboxed game's requests
+sandbox-open-button-ignore = Игнорировать
+# Strings for the "Sanabi" tab
+tab-sanabi-sandbox-game = Запускать игру в песочнице (экспериментально)
+# Strings for the "Sanabi" tab
+tab-sanabi-sandbox-game-desc = Не даёт игре доступа к вашим файлам, другим программам и локальной сети, даже если её взломает сервер. Нужен пакет «bubblewrap», а в X11 ещё и «cage»; без них игра не запустится. Игра может воспроизводить звук, но не использовать микрофон, и спрашивает перед открытием ссылок. Если закрыть лаунчер, он продолжит работать скрытно, пока игра не завершится.
+# Strings for the "Sanabi" tab
+tab-sanabi-sandbox-copy = Копировать
+# Strings for the "Sanabi" tab
+tab-sanabi-sandbox-check-again = Проверить снова
+# Strings for the "Sanabi" tab
+tab-sanabi-sandbox-problem-missing-command = Игра не запустится: песочнице нужен «bubblewrap», а он не установлен. Выполните это в терминале и проверьте снова:
+# Strings for the "Sanabi" tab
+tab-sanabi-sandbox-problem-missing = Игра не запустится: песочнице нужен «bubblewrap», а он не установлен. Установите пакет с этим названием и проверьте снова.
+# Strings for the "Sanabi" tab
+tab-sanabi-sandbox-problem-outdated = Игра не запустится: ваша версия «bubblewrap» слишком старая, песочнице нужна 0.8.0 или новее. Обновите систему. Если версия всё равно останется старой, значит, в вашем выпуске дистрибутива нет более новой.
+# Strings for the "Sanabi" tab
+tab-sanabi-sandbox-problem-blocked = Игра не запустится: система не даёт «bubblewrap» создать песочницу. Он сообщает:
+# Strings for the "Sanabi" tab
+tab-sanabi-sandbox-problem-apparmor = Игра не запустится: песочницу блокируют правила AppArmor этой системы. Так по умолчанию делают Ubuntu 24.04 и новее, а также системы на её основе.
+# Strings for the "Sanabi" tab
+tab-sanabi-sandbox-problem-cage-command = Игра не запустится: вы используете X11, а там песочнице нужен ещё и «cage». Он даёт игре отдельное окно, чтобы она не видела, что вы вводите в других программах. Выполните это в терминале и проверьте снова. Или выберите Wayland на экране входа в систему, если он там есть.
+# Strings for the "Sanabi" tab
+tab-sanabi-sandbox-problem-cage = Игра не запустится: вы используете X11, а там песочнице нужен ещё и «cage». Он даёт игре отдельное окно, чтобы она не видела, что вы вводите в других программах. Установите пакет с этим названием и проверьте снова. Или выберите Wayland на экране входа в систему, если он там есть.
+# Strings for the "Sanabi" tab
+tab-sanabi-sandbox-problem-other = Игра не запустится, потому что песочница здесь не работает:
+# Strings for the "Sanabi" tab
 tab-sanabi-start-on-login-menu = Запускать лаунчер на экране входа
 # Strings for the "Sanabi" tab
 tab-sanabi-start-on-login-menu-desc = Должен ли лаунчер запускаться на экране входа (где ещё не был опрошен внешний API) или на главной странице (где, скорее всего, будет опрошен API хаба). Бесполезно в 98% случаев.

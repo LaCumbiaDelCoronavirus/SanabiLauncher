@@ -153,6 +153,29 @@ public class SanabiTabViewModel : MainWindowTabViewModel
         }
     }
 
+    public bool CanSandboxGame => OperatingSystem.IsLinux();
+
+    public bool SandboxGame
+    {
+        get => Cfg.GetCVar(SanabiCVars.SandboxGame);
+        set
+        {
+            SetAndCommitCvar(SanabiCVars.SandboxGame, value);
+            _ = SandboxStatus.CheckAsync(value);
+        }
+    }
+
+    public SanabiSandboxStatusViewModel SandboxStatus { get; } = new();
+
+    public override void Selected()
+    {
+        base.Selected();
+
+        // Something may have changed since it was turned on.
+        if (CanSandboxGame)
+            _ = SandboxStatus.CheckAsync(SandboxGame);
+    }
+
     public bool StartOnLoginMenu
     {
         get => Cfg.GetCVar(SanabiCVars.StartOnLoginMenu);

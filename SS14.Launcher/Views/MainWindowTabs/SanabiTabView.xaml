@@ -206,6 +206,40 @@
 
         <CheckBox VerticalAlignment="Center"
                   Margin="4"
+                  IsVisible="{Binding CanSandboxGame}"
+                  IsChecked="{Binding SandboxGame}"
+                  Content="{loc:Loc tab-sanabi-sandbox-game}"/>
+        <TextBlock VerticalAlignment="Center"
+                   TextWrapping="Wrap"
+                   IsVisible="{Binding CanSandboxGame}"
+                   Text="{loc:Loc tab-sanabi-sandbox-game-desc}"
+                   Margin="8"/>
+        <StackPanel Name="SandboxProblem"
+                    DataContext="{Binding SandboxStatus}"
+                    IsVisible="{Binding Message, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                    Margin="8 0 8 8"
+                    Spacing="4">
+          <TextBlock Name="SandboxProblemMessage"
+                     TextWrapping="Wrap"
+                     Foreground="{DynamicResource ThemeNanoGoldBrush}"
+                     Text="{Binding Message}"/>
+          <DockPanel IsVisible="{Binding Command, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+            <Button Name="SandboxCopyCommand"
+                    DockPanel.Dock="Right"
+                    Click="CopySandboxCommand_OnClick"
+                    Content="{loc:Loc tab-sanabi-sandbox-copy}"/>
+            <TextBox Name="SandboxCommand"
+                     IsReadOnly="True"
+                     Text="{Binding Command, Mode=OneWay}"/>
+          </DockPanel>
+          <Button Name="SandboxCheckAgain"
+                  HorizontalAlignment="Left"
+                  Command="{Binding Check}"
+                  Content="{loc:Loc tab-sanabi-sandbox-check-again}"/>
+        </StackPanel>
+
+        <CheckBox VerticalAlignment="Center"
+                  Margin="4"
                   IsChecked="{Binding StartOnLoginMenu}"
                   Content="{loc:Loc tab-sanabi-start-on-login-menu}"/>
         <TextBlock VerticalAlignment="Center"
