@@ -69,6 +69,24 @@ initializes Harmony, hides the fork assemblies + patches the detection vectors, 
 entries, and wires `AssemblyManager`. Content-level patch entries fire later — once content assemblies are
 loaded — via `AssemblyManager.OnAssembliesFulfilled`.
 
+**`0Harmony` must never be loaded into the game process unless patching is actually enabled.** RobustToolbox
+297.0.5+ added a static constructor to `Robust.Client.GameController` that scans `AppDomain.GetAssemblies()`
+for one literally named `0Harmony` and deliberately corrupts its own stack if it finds one — crashing the whole
+process with `STATUS_STACK_BUFFER_OVERRUN`/`AccessViolationException` and no usable managed stack trace, the
+instant `GameController`'s static members are first touched (which happens unconditionally, every launch).
+`SS14.Loader/Program.cs` therefore resolves the embedded `0Harmony` dependency lazily, on an
+`AssemblyLoadContext.Default.Resolving` handler, instead of loading it up front — so a patching-disabled run
+never loads it at all. Loading it on demand like that isn't enough by itself: a fully-optimized (non-tiered)
+JIT can inline a small callee that references a Harmony type straight into its caller and resolve that
+reference while compiling the caller, even on a code path that's never executed. That's why the patching-enabled
+branch's body lives in its own `InstallPatches` method marked `[MethodImpl(MethodImplOptions.NoInlining)]` — its
+compilation, and so any Harmony reference inside it, only happens when it's actually called. When patching *is*
+enabled and Harmony does load, `HarmonyManager.Initialise()` and `AssemblyHidingManager`'s hiding calls run as
+the very first, back-to-back statements in that method, so there's no gap where it's loaded but not yet hidden.
+Keep any new code that touches a Harmony/patch type inside that same `NoInlining`-guarded method (or another one
+also marked `NoInlining`) rather than adding it directly to `InstallEngineHooks` or to code that can run outside
+the `PatchRunLevel.Engine` gate.
+
 **The engine (RobustToolbox) is not vendored in this repo.** Everything Sanabi does to it crosses a
 reflection/Harmony boundary: resolve engine types and methods by qualified name through
 `ReflectionManager.GetTypeByQualifiedName` / `PatchHelpers` / `AccessTools`. Never add a compile-time dependency
@@ -76,7 +94,9 @@ on the engine.
 
 ### The managers (`Sanabi.Framework/Game/Managers`)
 
-- **`HarmonyManager`** — owns the single Harmony instance (`HarmonyManager.Harmony`); `Initialise()` once.
+- **`HarmonyManager`** — owns the single Harmony instance (`HarmonyManager.Harmony`); `Initialise()` once. See
+  the "`0Harmony` must never be loaded..." note above before calling anything Harmony-typed from new code that
+  can run with patching disabled.
 - **`AssemblyHidingManager`** — the stealth core. `HideBasicAssemblies()` seeds the hidden set
   (`Sanabi.Framework`, `0Harmony`, `SS14.Common`, `MonoMod`, the dynamic-method assemblies);
   `PatchDetectionVectors()` Harmony-patches the runtime enumeration surface (`AppDomain.GetAssemblies`,
