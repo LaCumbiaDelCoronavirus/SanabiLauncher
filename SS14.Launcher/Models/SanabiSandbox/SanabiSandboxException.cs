@@ -26,6 +26,6 @@ public enum SanabiSandboxProblem
     /// <summary>The same, on a system with Ubuntu's restriction.</summary>
     BlockedByAppArmor,
 
-    /// <summary>X11, most likely.</summary>
-    NoWayland,
+    /// <summary>It's only needed on X11.</summary>
+    CageMissing,
 }

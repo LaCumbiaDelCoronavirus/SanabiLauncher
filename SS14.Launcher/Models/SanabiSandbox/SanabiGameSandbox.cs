@@ -65,6 +65,7 @@ internal sealed class SanabiGameSandbox : IDisposable
 
     private readonly string _directory;
     private SanabiWaylandContext? _wayland;
+    private SanabiNestedDisplay? _nestedDisplay;
     private SanabiSandboxNetwork? _network;
     private SqliteConnection? _content;
     private string? _soundServer;
@@ -98,7 +99,7 @@ internal sealed class SanabiGameSandbox : IDisposable
     /// <param name="udpPort">The port on 127.0.0.1 that the game expects its server on.</param>
     /// <param name="serverHost">The host that the user connected to, if any.</param>
     /// <param name="withMods">Whether the game loads the user's mods.</param>
-    /// <param name="compositorSocket">Defaults to the one of this session.</param>
+    /// <param name="compositorSocket">Defaults to the one of this session, or a new one on X11.</param>
     /// <exception cref="SanabiSandboxException">The sandbox can't be set up. Don't start the game then.</exception>
     public static async Task<SanabiGameSandbox> EnterAsync(
         ProcessStartInfo startInfo,
@@ -116,6 +117,7 @@ internal sealed class SanabiGameSandbox : IDisposable
         var bubblewrap = await SanabiSandboxCheck.FindBubblewrapAsync(cancel: cancel);
         var filter = SanabiSandboxSeccomp.Build(RuntimeInformation.ProcessArchitecture);
         compositorSocket ??= SanabiWaylandContext.FindCompositorSocket();
+        var cage = compositorSocket == null ? SanabiSandboxCheck.FindCage() : null;
 
         var runtimeDirectory = SanabiSandboxCheck.GetRuntimeDirectory();
         var directory = SanabiSandboxCheck.CreateDirectory(runtimeDirectory);
@@ -123,7 +125,11 @@ internal sealed class SanabiGameSandbox : IDisposable
 
         try
         {
-            sandbox._wayland = SanabiWaylandContext.Create(compositorSocket, directory);
+            if (cage != null)
+                sandbox._nestedDisplay = await SanabiNestedDisplay.StartAsync(cage, directory, cancel);
+            else
+                sandbox._wayland = SanabiWaylandContext.Create(compositorSocket!, directory);
+
             sandbox._network = await SanabiSandboxNetwork.StartAsync(directory, routes, cancel);
             sandbox._soundServer = SanabiSandboxAudio.FindServerSocket();
             sandbox.Requests = new SanabiSandboxRequests(directory, Path.Combine(GetGameDataDirectory(), "data"), serverHost);
@@ -297,7 +303,7 @@ internal sealed class SanabiGameSandbox : IDisposable
             arguments.AddRange(["--ro-bind", Path.Combine(Path.GetTempPath(), fileName), Path.Combine("/tmp", fileName)]);
         }
 
-        arguments.AddRange(["--ro-bind", _wayland!.SocketPath, Path.Combine(runtimeDirectory, GameWaylandDisplay)]);
+        arguments.AddRange(["--ro-bind", _nestedDisplay?.SocketPath ?? _wayland!.SocketPath, Path.Combine(runtimeDirectory, GameWaylandDisplay)]);
         if (_soundServer != null)
         {
             var soundDirectory = Path.Combine(runtimeDirectory, "pulse");
@@ -435,6 +441,7 @@ internal sealed class SanabiGameSandbox : IDisposable
         _network?.Dispose();
         Requests?.Dispose();
         _wayland?.Dispose();
+        _nestedDisplay?.Dispose();
 
         try
         {

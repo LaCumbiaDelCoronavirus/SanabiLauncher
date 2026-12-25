@@ -135,8 +135,10 @@ code is in `SS14.Launcher/Models/SanabiSandbox/`, launcher process only.
   the launcher, which only lets it reach the game server and the auth server, through the game proxy if there is one. A
   server must not be able to name an address on the local network. No launcher means no network, so the game ends with it:
   closing the window only hides it while a sandboxed game runs (`MainWindow.Sanabi.cs`).
-- **Wayland only**, and through a security context (`SanabiWaylandContext`), as desktops let normal clients type into other
-  windows or record the screen. X11 can't be made safe.
+- **Never X11 itself**: it lets every program type into the others and record the screen, and can't be made safe. On Wayland
+  the game gets a security context (`SanabiWaylandContext`), as desktops let normal clients do the same things. On X11 it
+  gets its own Wayland display, `cage` in a window (`SanabiNestedDisplay`). Cage doesn't know X11's keyboard layouts, so
+  they are passed on.
 - **Sound goes through a filter** (`SanabiSandboxAudio`, in the host), as the sound server also lets clients record and load
   modules. It passes on a list of commands and refuses the rest, except for the server info: it answers that itself, because
   OpenAL crashes when refused. Without a sound server OpenAL gets its silent device, since the engine crashes without any.

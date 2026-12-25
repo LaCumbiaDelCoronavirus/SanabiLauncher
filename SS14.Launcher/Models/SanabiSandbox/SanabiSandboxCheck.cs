@@ -19,18 +19,18 @@ internal static class SanabiSandboxCheck
 
     private const string AppArmorRestrictionPath = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
 
-    // By the ID in /etc/os-release, or what ID_LIKE says it's based on.
-    private static readonly Dictionary<string, string> InstallCommands = new()
+    // By the ID in /etc/os-release, or what ID_LIKE says it's based on. Null for what it doesn't have.
+    private static readonly Dictionary<string, (string Command, string Bubblewrap, string? Cage)> InstallCommands = new()
     {
-        ["debian"] = "sudo apt install bubblewrap",
-        ["ubuntu"] = "sudo apt install bubblewrap",
-        ["fedora"] = "sudo dnf install bubblewrap",
-        ["rhel"] = "sudo dnf install bubblewrap",
-        ["arch"] = "sudo pacman -S bubblewrap",
-        ["suse"] = "sudo zypper install bubblewrap",
-        ["opensuse"] = "sudo zypper install bubblewrap",
-        ["void"] = "sudo xbps-install -S bubblewrap",
-        ["gentoo"] = "sudo emerge --ask sys-apps/bubblewrap",
+        ["debian"] = ("sudo apt install", "bubblewrap", "cage"),
+        ["ubuntu"] = ("sudo apt install", "bubblewrap", "cage"),
+        ["fedora"] = ("sudo dnf install", "bubblewrap", "cage"),
+        ["rhel"] = ("sudo dnf install", "bubblewrap", null),
+        ["arch"] = ("sudo pacman -S", "bubblewrap", "cage"),
+        ["suse"] = ("sudo zypper install", "bubblewrap", "cage"),
+        ["opensuse"] = ("sudo zypper install", "bubblewrap", "cage"),
+        ["void"] = ("sudo xbps-install -S", "bubblewrap", "cage"),
+        ["gentoo"] = ("sudo emerge --ask", "sys-apps/bubblewrap", null),
     };
 
     // Based on one of the above, but packages can't be installed like that.
@@ -47,8 +47,16 @@ internal static class SanabiSandboxCheck
             await FindBubblewrapAsync(cancel: cancel);
             SanabiSandboxSeccomp.Build(RuntimeInformation.ProcessArchitecture);
 
-            var compositorSocket = SanabiWaylandContext.FindCompositorSocket();
-            directory = CreateDirectory(GetRuntimeDirectory());
+            var runtimeDirectory = GetRuntimeDirectory();
+
+            if (SanabiWaylandContext.FindCompositorSocket() is not { } compositorSocket)
+            {
+                // Not started, as that would open a window.
+                FindCage();
+                return null;
+            }
+
+            directory = CreateDirectory(runtimeDirectory);
             SanabiWaylandContext.Create(compositorSocket, directory).Dispose();
             return null;
         }
@@ -74,12 +82,7 @@ internal static class SanabiSandboxCheck
     /// <exception cref="SanabiSandboxException">There is none.</exception>
     public static async Task<string> FindBubblewrapAsync(IEnumerable<string>? directories = null, CancellationToken cancel = default)
     {
-        directories ??= (Environment.GetEnvironmentVariable("PATH") ?? "")
-            .Split(':', StringSplitOptions.RemoveEmptyEntries)
-            .Append("/usr/bin");
-
-        var path = directories.Select(directory => Path.Combine(directory, "bwrap")).FirstOrDefault(File.Exists);
-        if (path == null)
+        if (FindProgram("bwrap", directories) is not { } path)
         {
             throw new SanabiSandboxException("The sandbox needs bubblewrap. Install the \"bubblewrap\" package of your distribution.")
             {
@@ -118,15 +121,41 @@ internal static class SanabiSandboxCheck
     }
 
     /// <summary>
-    ///     How to install bubblewrap here, or null if that's unknown or not possible with a command.
+    ///     The path of cage, which the game needs on X11, see <see cref="SanabiNestedDisplay"/>.
     /// </summary>
-    public static string? FindInstallCommand()
+    /// <param name="directories">Where to look, by default where programs normally are.</param>
+    /// <exception cref="SanabiSandboxException">It isn't installed, or this isn't X11 either.</exception>
+    public static string FindCage(IEnumerable<string>? directories = null)
+    {
+        if (!SanabiNestedDisplay.IsX11Available)
+            throw new SanabiSandboxException("The sandbox needs a Wayland or X11 session.");
+
+        return FindProgram(SanabiNestedDisplay.ProgramName, directories) ??
+               throw new SanabiSandboxException("On X11, the sandbox needs cage. Install the \"cage\" package of your distribution.")
+               {
+                   Problem = SanabiSandboxProblem.CageMissing,
+               };
+    }
+
+    private static string? FindProgram(string name, IEnumerable<string>? directories)
+    {
+        directories ??= (Environment.GetEnvironmentVariable("PATH") ?? "")
+            .Split(':', StringSplitOptions.RemoveEmptyEntries)
+            .Append("/usr/bin");
+
+        return directories.Select(directory => Path.Combine(directory, name)).FirstOrDefault(File.Exists);
+    }
+
+    /// <summary>
+    ///     How to install what's missing, or null if that's unknown or not possible with a command.
+    /// </summary>
+    public static string? FindInstallCommand(SanabiSandboxProblem problem)
     {
         const string osReleasePath = "/etc/os-release";
         try
         {
             // Fedora Silverblue and the like.
-            return File.Exists("/run/ostree-booted") ? null : FindInstallCommand(File.ReadAllText(osReleasePath));
+            return File.Exists("/run/ostree-booted") ? null : FindInstallCommand(problem, File.ReadAllText(osReleasePath));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -134,12 +163,20 @@ internal static class SanabiSandboxCheck
         }
     }
 
-    internal static string? FindInstallCommand(string osRelease)
+    internal static string? FindInstallCommand(SanabiSandboxProblem problem, string osRelease)
     {
         var names = Read("ID").Concat(Read("ID_LIKE")).ToArray();
-        return names.Any(ImmutableSystems.Contains)
-            ? null
-            : names.Select(name => InstallCommands.GetValueOrDefault(name)).FirstOrDefault(command => command != null);
+        if (names.Any(ImmutableSystems.Contains) || names.FirstOrDefault(InstallCommands.ContainsKey) is not { } system)
+            return null;
+
+        var (command, bubblewrap, cage) = InstallCommands[system];
+        var package = problem switch
+        {
+            SanabiSandboxProblem.BubblewrapMissing => bubblewrap,
+            SanabiSandboxProblem.CageMissing => cage,
+            _ => null,
+        };
+        return package != null ? $"{command} {package}" : null;
 
         IEnumerable<string> Read(string key)
             => osRelease.Split('\n')

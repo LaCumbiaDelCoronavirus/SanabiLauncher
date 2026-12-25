@@ -333,7 +333,7 @@ public sealed class SanabiGameSandboxTest
     [Test]
     public async Task ConnectorDoesNotStartTheGameWithoutIt()
     {
-        await AssertRefusedAsync(() => LaunchWithConnectorAsync("/nonexistent"), "Wayland");
+        await AssertRefusedAsync(() => LaunchWithConnectorAsync("/nonexistent"), "Wayland or X11");
     }
 
     private static async Task<string> LaunchWithConnectorAsync(string waylandDisplay)
@@ -362,9 +362,11 @@ public sealed class SanabiGameSandboxTest
         var launch = typeof(Connector).GetMethod("LaunchClient", BindingFlags.NonPublic | BindingFlags.Instance)!;
 
         var before = Environment.GetEnvironmentVariable("WAYLAND_DISPLAY");
+        var x11Before = Environment.GetEnvironmentVariable("DISPLAY");
         try
         {
             Environment.SetEnvironmentVariable("WAYLAND_DISPLAY", waylandDisplay);
+            Environment.SetEnvironmentVariable("DISPLAY", null);
             using var session = (IDisposable)Activator.CreateInstance(sessionType)!;
             using var process = await (Task<Process?>)launch.Invoke(connector,
                 [new ContentLaunchInfo(0, [("Robust", engineVersion)]), Array.Empty<string>(), new List<(string, string)>(), null, session, false, null])!;
@@ -378,6 +380,7 @@ public sealed class SanabiGameSandboxTest
         finally
         {
             Environment.SetEnvironmentVariable("WAYLAND_DISPLAY", before);
+            Environment.SetEnvironmentVariable("DISPLAY", x11Before);
             File.Delete(enginePath);
             cfg.Close();
         }
@@ -430,6 +433,67 @@ public sealed class SanabiGameSandboxTest
         }
     }
 
+    [Test]
+    public async Task HasItsOwnDisplayOnX11()
+    {
+        // Cage offers dangerous things, but only the game is on it.
+        using var display = new FakeCompositor(Path.Combine(_directory, "cage.sock"), "wl_compositor", "zwp_virtual_keyboard_manager_v1");
+        var log = Path.Combine(_directory, "cage.log");
+        await RunOnX11Async($$"""
+            echo "$DISPLAY,$WLR_BACKENDS,$WAYLAND_DISPLAY,$(stat -c %a "$XDG_RUNTIME_DIR")" >> '{{log}}'
+            while [ "$1" != -- ]; do shift; done; shift
+            WAYLAND_DISPLAY='{{display.Path}}' "$@"
+            echo ended >> '{{log}}'
+            """, async () =>
+        {
+            var startInfo = await PrepareAsync("""
+                [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ] && echo "display"
+                echo "x11: $DISPLAY$XAUTHORITY$(ls -A /tmp/.X11-unix)"
+                """);
+            using (await EnterAsync(startInfo, new SanabiSandboxRoutes(null, [], Proxy: null), compositor: null))
+            {
+                using var process = Process.Start(startInfo)!;
+                Assert.That(await process.StandardOutput.ReadToEndAsync(), Is.EqualTo("display\nx11: \n"));
+                Assert.That(await File.ReadAllTextAsync(log), Is.EqualTo(":99,x11,,700\n"));
+            }
+
+            Assert.That(await File.ReadAllTextAsync(log), Is.EqualTo(":99,x11,,700\nended\n"));
+        });
+    }
+
+    [Test]
+    public Task DoesNotStartWithoutADisplayOnX11()
+        => RunOnX11Async("echo 'no screen' >&2; exit 1", async () =>
+        {
+            var startInfo = await PrepareAsync("true");
+            await AssertRefusedAsync(() => EnterAsync(startInfo, new SanabiSandboxRoutes(null, [], Proxy: null), compositor: null), "no screen");
+        });
+
+    /// <param name="cage">A script to use instead of cage.</param>
+    private async Task RunOnX11Async(string cage, Func<Task> action)
+    {
+        var programs = Path.Combine(_directory, "programs");
+        Directory.CreateDirectory(programs);
+        var program = Path.Combine(programs, SanabiNestedDisplay.ProgramName);
+        await File.WriteAllTextAsync(program, "#!/bin/sh\n" + cage);
+        File.SetUnixFileMode(program, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+        string[] names = ["PATH", "WAYLAND_DISPLAY", "DISPLAY"];
+        var before = Array.ConvertAll(names, Environment.GetEnvironmentVariable);
+        try
+        {
+            Environment.SetEnvironmentVariable("PATH", $"{programs}:{before[0]}");
+            Environment.SetEnvironmentVariable("WAYLAND_DISPLAY", null);
+            Environment.SetEnvironmentVariable("DISPLAY", ":99");
+            await action();
+        }
+        finally
+        {
+            for (var i = 0; i < names.Length; i++)
+                Environment.SetEnvironmentVariable(names[i], before[i]);
+        }
+    }
+
     private static string Hex(string text) => Convert.ToHexString(Encoding.UTF8.GetBytes(text));
 
     private static async Task AssertRefusedAsync(Func<Task> launch, string reason)
@@ -463,8 +527,8 @@ public sealed class SanabiGameSandboxTest
         return await output;
     }
 
-    private static Task<SanabiGameSandbox> EnterAsync(ProcessStartInfo startInfo, SanabiSandboxRoutes routes, FakeCompositor compositor)
-        => SanabiGameSandbox.EnterAsync(startInfo, routes, pipeNames: [], GamePort, serverHost: null, withMods: false, compositor.Path);
+    private static Task<SanabiGameSandbox> EnterAsync(ProcessStartInfo startInfo, SanabiSandboxRoutes routes, FakeCompositor? compositor)
+        => SanabiGameSandbox.EnterAsync(startInfo, routes, pipeNames: [], GamePort, serverHost: null, withMods: false, compositor?.Path);
 
     private async Task<ProcessStartInfo> PrepareAsync(string script)
     {

@@ -1,6 +1,8 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Text;
 using System.Threading.Tasks;
 using NUnit.Framework;
 using SS14.Launcher.Models.SanabiSandbox;
@@ -69,7 +71,61 @@ public sealed class SanabiSandboxCheckTest
     [TestCase("ID=unknown", null)]
     [TestCase("", null)]
     public void InstallCommand(string osRelease, string? expected)
-        => Assert.That(SanabiSandboxCheck.FindInstallCommand(osRelease), Is.EqualTo(expected));
+        => Assert.That(SanabiSandboxCheck.FindInstallCommand(SanabiSandboxProblem.BubblewrapMissing, osRelease), Is.EqualTo(expected));
+
+    [TestCase("ID=ubuntu\nID_LIKE=debian", "sudo apt install cage")]
+    [TestCase("ID=gentoo", null)]
+    [TestCase("ID=\"rocky\"\nID_LIKE=\"rhel centos fedora\"", null)]
+    public void InstallCommandForCage(string osRelease, string? expected)
+        => Assert.That(SanabiSandboxCheck.FindInstallCommand(SanabiSandboxProblem.CageMissing, osRelease), Is.EqualTo(expected));
+
+    [Test]
+    public void OnlyInstallsWhatIsMissing()
+        => Assert.That(SanabiSandboxCheck.FindInstallCommand(SanabiSandboxProblem.BlockedByAppArmor, "ID=ubuntu"), Is.Null);
+
+    [Test]
+    [NonParallelizable] // Changes the environment.
+    public void NeedsCageOnX11()
+    {
+        var before = Environment.GetEnvironmentVariable("DISPLAY");
+        try
+        {
+            Environment.SetEnvironmentVariable("DISPLAY", ":99");
+            var problem = Assert.Throws<SanabiSandboxException>(() => SanabiSandboxCheck.FindCage([_directory]))!;
+            Assert.That(problem.Problem, Is.EqualTo(SanabiSandboxProblem.CageMissing));
+
+            File.WriteAllText(Path.Combine(_directory, "cage"), "");
+            Assert.That(SanabiSandboxCheck.FindCage([_directory]), Is.EqualTo(Path.Combine(_directory, "cage")));
+
+            Environment.SetEnvironmentVariable("DISPLAY", null);
+            problem = Assert.Throws<SanabiSandboxException>(() => SanabiSandboxCheck.FindCage([_directory]))!;
+            Assert.That(problem.Problem, Is.EqualTo(SanabiSandboxProblem.Other));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("DISPLAY", before);
+        }
+    }
+
+    [Test]
+    public void KeyboardLayoutOfX11()
+    {
+        var layout = SanabiNestedDisplay.ParseKeyboardLayout("evdev\0pc105\0us,ru\0,phonetic\0grp:alt_shift_toggle\0"u8.ToArray());
+        Assert.That(layout, Is.EquivalentTo(new Dictionary<string, string>
+        {
+            ["XKB_DEFAULT_RULES"] = "evdev",
+            ["XKB_DEFAULT_MODEL"] = "pc105",
+            ["XKB_DEFAULT_LAYOUT"] = "us,ru",
+            ["XKB_DEFAULT_VARIANT"] = ",phonetic",
+            ["XKB_DEFAULT_OPTIONS"] = "grp:alt_shift_toggle",
+        }));
+    }
+
+    [TestCase("")]
+    [TestCase("evdev\0pc105")]
+    [TestCase("evdev\0pc105\0\0\0\0")]
+    public void NoKeyboardLayout(string property)
+        => Assert.That(SanabiNestedDisplay.ParseKeyboardLayout(Encoding.UTF8.GetBytes(property)), Is.Empty);
 
     private SanabiSandboxException FindProblem()
         => Assert.ThrowsAsync<SanabiSandboxException>(() => SanabiSandboxCheck.FindBubblewrapAsync([_directory]))!;

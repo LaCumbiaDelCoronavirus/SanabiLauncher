@@ -79,10 +79,12 @@ public sealed class SanabiSandboxUiTest
         var directory = Directory.CreateTempSubdirectory("sandbox-ui").FullName;
         var pathBefore = Environment.GetEnvironmentVariable("PATH");
         var displayBefore = Environment.GetEnvironmentVariable("WAYLAND_DISPLAY");
+        var x11Before = Environment.GetEnvironmentVariable("DISPLAY");
         try
         {
             Environment.SetEnvironmentVariable("PATH", $"{directory}:{pathBefore}");
             Environment.SetEnvironmentVariable("WAYLAND_DISPLAY", null);
+            Environment.SetEnvironmentVariable("DISPLAY", null);
             InstallBubblewrap("0.1.0");
 
             var (window, viewModel) = SanabiUiTestApp.Start(new SanabiRecordingHttpHandler(request => SanabiUiTestApp.Answer(request)));
@@ -101,7 +103,7 @@ public sealed class SanabiSandboxUiTest
 
             InstallBubblewrap("0.13.1");
             view.FindControl<Button>("SandboxCheckAgain")!.Command!.Execute(null);
-            await SanabiUiTestApp.WaitFor(() => message.Text!.Contains("Wayland session"));
+            await SanabiUiTestApp.WaitFor(() => message.Text!.Contains("Wayland or X11 session"));
 
             tab.SandboxStatus.Show(new SanabiSandboxException("") { Problem = SanabiSandboxProblem.BubblewrapMissing }, "sudo test");
             Dispatcher.UIThread.RunJobs();
@@ -122,6 +124,7 @@ public sealed class SanabiSandboxUiTest
         {
             Environment.SetEnvironmentVariable("PATH", pathBefore);
             Environment.SetEnvironmentVariable("WAYLAND_DISPLAY", displayBefore);
+            Environment.SetEnvironmentVariable("DISPLAY", x11Before);
             Directory.Delete(directory, recursive: true);
         }
 

@@ -76,10 +76,9 @@ internal sealed class SanabiWaylandContext : IDisposable
     }
 
     /// <summary>
-    ///     The compositor's own socket, from the environment.
+    ///     The compositor's own socket, from the environment. Null if this isn't a Wayland session.
     /// </summary>
-    /// <exception cref="SanabiSandboxException">This isn't a Wayland session.</exception>
-    public static string FindCompositorSocket()
+    public static string? FindCompositorSocket()
     {
         var display = Environment.GetEnvironmentVariable("WAYLAND_DISPLAY");
         if (!string.IsNullOrEmpty(display))
@@ -90,11 +89,7 @@ internal sealed class SanabiWaylandContext : IDisposable
                 return path;
         }
 
-        throw new SanabiSandboxException(
-            "The sandbox needs a Wayland session. On X11 every program can read what is typed into any other, so the game can't be isolated there.")
-        {
-            Problem = SanabiSandboxProblem.NoWayland,
-        };
+        return null;
     }
 
     /// <param name="compositorSocket">The compositor's normal socket.</param>
