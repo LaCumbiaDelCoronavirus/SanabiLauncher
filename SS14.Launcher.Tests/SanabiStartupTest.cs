@@ -23,7 +23,7 @@ public sealed class SanabiStartupTest
     [Test]
     public void NoRunningLauncherMeansNoWaiting()
     {
-        var name = $"sanabi-test-{Guid.NewGuid():N}";
+        var name = "sanabi-test-" + Guid.NewGuid().ToString("N")[..12]; // macOS only allows short ones.
         using var client = new NamedPipeClientStream(".", name, PipeDirection.InOut);
         var elapsed = Stopwatch.StartNew();
 
