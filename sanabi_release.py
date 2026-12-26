@@ -90,7 +90,7 @@ def fetch_allowed_versions() -> list[str] | None:
     """The versions the live launcher info allows, or None if that couldn't be read."""
     try:
         constants = (ROOT / CONSTANTS_FILE).read_text(encoding="utf-8-sig")
-        url = re.search(r'UrlLauncherInfo\s*=\s*new\(\["([^"]+)"', constants).group(1)
+        url = re.search(r'"(https://[^"]+/launcher-info\.json)"', constants).group(1)
         request = urllib.request.Request(url, headers={"User-Agent": "sanabi-release"})
         with urllib.request.urlopen(request, timeout=15) as response:
             return json.load(response)["allowedVersions"]
