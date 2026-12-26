@@ -366,7 +366,7 @@ public partial class Connector : ReactiveObject
         var account = _loginManager.ActiveAccount?.UserId;
         using var session = new ClientSession();
         if (serverAddress != null && ShouldSandbox(session))
-            connectAddress = session.RouteThroughSandbox(serverAddress, parsedAddr, relay);
+            connectAddress = await session.RouteThroughSandboxAsync(serverAddress, parsedAddr, relay, cancel);
 
         var clientProc = await ConnectLaunchClient(launchInfo, info, buildInfo, connectAddress, parsedAddr, contentBundle, gameProxy, session);
         SanabiClientFailure? failure = null;

@@ -13,6 +13,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using NUnit.Framework;
 using Splat;
+using SS14.Launcher.Localization;
 using SS14.Launcher.Models;
 using SS14.Launcher.Models.Data;
 using SS14.Launcher.Models.Logins;
@@ -266,7 +267,7 @@ public sealed class SanabiSandboxUiTest
 
         var connecting = new ConnectingViewModel(connector, viewModel, null, ConnectingViewModel.ConnectionType.Server);
         Dispatcher.UIThread.RunJobs();
-        Assert.That(connecting.StatusText, Does.Contain("create the sandbox").And.Contain("The details."));
+        Assert.That(connecting.StatusText, Does.StartWith(LocalizationManager.Instance.GetString("tab-sanabi-sandbox-problem-blocked")).And.Contain("The details."));
 
         // The report belongs to the window, which may be hidden for another game.
         window.Hide();

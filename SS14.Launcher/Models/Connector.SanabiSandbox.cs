@@ -111,13 +111,19 @@ public partial class Connector
         /// <param name="userAddress">The address that the user connected to.</param>
         /// <param name="relay">What the game's UDP goes through, if there's a proxy.</param>
         /// <returns>The address to give to the game.</returns>
-        public Uri RouteThroughSandbox(Uri serverAddress, Uri? userAddress, SanabiSocks5UdpRelay? relay)
+        public async Task<Uri> RouteThroughSandboxAsync(
+            Uri serverAddress,
+            Uri? userAddress,
+            SanabiSocks5UdpRelay? relay,
+            CancellationToken cancel = default)
         {
             // Only the user may choose something on their own network, not the server they connected to. Not even if that
             // one is there too.
             var userAllowsPrivate = userAddress != null && SanabiSandboxNetwork.IsLocalName(userAddress.IdnHost);
             var allowPrivate = userAllowsPrivate &&
-                               string.Equals(serverAddress.IdnHost, userAddress!.IdnHost, StringComparison.OrdinalIgnoreCase);
+                               (string.Equals(serverAddress.IdnHost, userAddress!.IdnHost, StringComparison.OrdinalIgnoreCase) ||
+                                // Names aren't looked up here if there's a proxy.
+                                (relay == null && await SanabiSandboxNetwork.IsSameComputerAsync(serverAddress.IdnHost, userAddress.IdnHost, cancel)));
             SandboxServerHost = userAddress?.IdnHost;
             var port = serverAddress.Port > 0 ? serverAddress.Port : Global.DefaultServerPort;
 

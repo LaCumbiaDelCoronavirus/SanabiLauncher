@@ -9,8 +9,7 @@ namespace SS14.Launcher.Models.SanabiSandbox;
 /// <summary>
 ///     Builds the system call filter for the sandboxed game, as a classic BPF program for <c>bwrap --seccomp</c>. Like
 ///         Flatpak's, it's a list of what is denied: kernel features no game needs, and which are where most ways of
-///         breaking out through a kernel bug start. Making symbolic links is denied too: in the game's folder, one could
-///         make a program outside of the sandbox write somewhere else later.
+///         breaking out through a kernel bug start.
 /// </summary>
 internal static class SanabiSandboxSeccomp
 {
@@ -29,6 +28,7 @@ internal static class SanabiSandboxSeccomp
     private const uint KillProcess = 0x80000000;
     private const uint Error = 0x00050000;
 
+    private const uint Nothing = 0;
     private const uint OperationNotPermitted = 1;
     private const uint NotImplemented = 38;
     private const uint AddressFamilyNotSupported = 97;
@@ -44,11 +44,10 @@ internal static class SanabiSandboxSeccomp
     private const uint NetlinkFamily = 16;
     private static readonly uint[] AllowedNetlinkProtocols = [0, 15];
 
-    private sealed record Numbers(uint Architecture, uint Socket, uint[] Denied);
+    private sealed record Numbers(uint Architecture, uint Socket, uint[] Links, uint[] Denied);
 
-    private static readonly Numbers X64 = new(0xC000003E, 41,
+    private static readonly Numbers X64 = new(0xC000003E, 41, [88, 266], // symlink, symlinkat
     [
-        88, // symlink
         101, // ptrace
         103, // syslog
         134, // uselib
@@ -67,7 +66,6 @@ internal static class SanabiSandboxSeccomp
         248, // add_key
         249, // request_key
         250, // keyctl
-        266, // symlinkat
         272, // unshare
         298, // perf_event_open
         303, // name_to_handle_at
@@ -81,9 +79,8 @@ internal static class SanabiSandboxSeccomp
         323, // userfaultfd
     ]);
 
-    private static readonly Numbers Arm64 = new(0xC00000B7, 198,
+    private static readonly Numbers Arm64 = new(0xC00000B7, 198, [36], // symlinkat
     [
-        36, // symlinkat
         39, // umount2
         40, // mount
         41, // pivot_root
@@ -146,6 +143,12 @@ internal static class SanabiSandboxSeccomp
 
         foreach (var number in numbers.Denied)
             Deny(number, OperationNotPermitted);
+
+        // Symbolic links only seem to work, but aren't made. In the game's folder, one could make a program outside of the
+        // sandbox write somewhere else later. The browser of the engine's WebView makes some at its start, never looks at
+        // them again if it's the only one, and gives up on an error.
+        foreach (var number in numbers.Links)
+            Deny(number, Nothing);
 
         foreach (var number in DeniedAsMissing)
             Deny(number, NotImplemented);

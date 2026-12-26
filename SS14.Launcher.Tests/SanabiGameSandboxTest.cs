@@ -147,13 +147,13 @@ public sealed class SanabiGameSandboxTest
         var output = await RunAsync("""
             grep -E '^(Seccomp|NoNewPrivs|CapEff):' /proc/self/status | tr -s '\t ' ' '
             unshare --user true 2>/dev/null && echo 'new namespace'
-            ln -s /etc/passwd /tmp/link 2>/dev/null && echo 'made a link' # SanabiSandboxSeccompTest has the others.
+            ln -s /etc/passwd /tmp/link && [ ! -L /tmp/link ] && echo 'no link' # SanabiSandboxSeccompTest has the others.
             touch /tmp/file && ln /tmp/file /tmp/same && echo 'works otherwise'
             """);
 
         Assert.That(output.Trim().Split('\n'), Is.EquivalentTo(new[]
         {
-            "CapEff: 0000000000000000", "NoNewPrivs: 1", "Seccomp: 2", "works otherwise",
+            "CapEff: 0000000000000000", "NoNewPrivs: 1", "Seccomp: 2", "no link", "works otherwise",
         }));
     }
 
@@ -169,11 +169,12 @@ public sealed class SanabiGameSandboxTest
     [Test]
     public async Task CannotGetAtTheMonitors()
     {
-        const string script = "cat /sys/class/drm/*/edid 2>/dev/null | wc -c; ls /dev/dri 2>/dev/null | grep -c card";
-        if (RunUnconfined(script).StartsWith("0\n", StringComparison.Ordinal))
+        const string script = "cat /sys/class/drm/*/edid 2>/dev/null | wc -c; ls /dev/dri 2>/dev/null | grep -c card; ls /dev/dri 2>/dev/null | grep -c render";
+        var unconfined = RunUnconfined(script).Split('\n');
+        if (unconfined[0] == "0")
             Assert.Ignore("There's no monitor to hide.");
 
-        Assert.That(await RunAsync(script), Is.EqualTo("0\n0\n"));
+        Assert.That((await RunAsync(script)).Split('\n'), Is.EqualTo(new[] { "0", "0", unconfined[2], "" }));
     }
 
     [Test]
@@ -297,7 +298,7 @@ public sealed class SanabiGameSandboxTest
         await using var relay = await SanabiSocks5UdpRelay.StartAsync(endpoint, host, 53, CancellationToken.None);
 
         using var session = new Connector.ClientSession();
-        session.RouteThroughSandbox(new Uri($"udp://{host}:53"), new Uri("ss14://server.example.com"), relay);
+        await session.RouteThroughSandboxAsync(new Uri($"udp://{host}:53"), new Uri("ss14://server.example.com"), relay);
         var routes = new SanabiSandboxRoutes(session.SandboxGameServer, session.SandboxTcpHosts, endpoint);
         await AssertRefusedAsync(() => RunAsync("echo started", routes: routes), "local network");
     }
@@ -312,14 +313,16 @@ public sealed class SanabiGameSandboxTest
     }
 
     [TestCase("ss14://localhost", "udp://localhost:1212", true, true)]
+    [TestCase("ss14://localhost", "udp://127.0.0.1:1212", true, true)]
+    [TestCase("ss14://localhost", "udp://192.168.1.1:53", false, true)]
     [TestCase("ss14://192.168.1.5", "udp://192.168.1.5:1212", true, true)]
     [TestCase("ss14://192.168.1.5", "udp://192.168.1.1:53", false, true)]
     [TestCase("ss14://server.example.com", "udp://192.168.1.1:53", false, false)]
     [TestCase("ss14://server.example.com", "udp://server.example.com:1212", false, false)]
-    public void OnlyTheUserChoosesLocalServers(string userAddress, string serverAddress, bool serverMayBeLocal, bool userMayBeLocal)
+    public async Task OnlyTheUserChoosesLocalServers(string userAddress, string serverAddress, bool serverMayBeLocal, bool userMayBeLocal)
     {
         using var session = new Connector.ClientSession();
-        var gameAddress = session.RouteThroughSandbox(new Uri(serverAddress), new Uri(userAddress), relay: null);
+        var gameAddress = await session.RouteThroughSandboxAsync(new Uri(serverAddress), new Uri(userAddress), relay: null);
         Assert.That(gameAddress.Host, Is.EqualTo("127.0.0.1"));
         Assert.That(session.SandboxGameServer!.AllowPrivate, Is.EqualTo(serverMayBeLocal));
         Assert.That(session.SandboxTcpHosts.ConvertAll(host => host.AllowPrivate), Is.EqualTo(new[] { serverMayBeLocal, userMayBeLocal }));
@@ -327,10 +330,10 @@ public sealed class SanabiGameSandboxTest
 
     [TestCase("udp://server.example.com:443", 1212)]
     [TestCase("udp://server.example.com:1024", 1024)]
-    public void PortsTheGameCannotOpenAreReplaced(string serverAddress, int expected)
+    public async Task PortsTheGameCannotOpenAreReplaced(string serverAddress, int expected)
     {
         using var session = new Connector.ClientSession();
-        Assert.That(session.RouteThroughSandbox(new Uri(serverAddress), userAddress: null, relay: null).Port, Is.EqualTo(expected));
+        Assert.That((await session.RouteThroughSandboxAsync(new Uri(serverAddress), userAddress: null, relay: null)).Port, Is.EqualTo(expected));
         Assert.That(session.SandboxUdpPort, Is.EqualTo(expected));
         Assert.That(session.SandboxGameServer!.Port, Is.EqualTo(new Uri(serverAddress).Port));
     }
@@ -599,12 +602,17 @@ public sealed class SanabiGameSandboxTest
         {
             using var sandboxRequests = new SanabiSandboxRequests(requests, target, serverHost: null);
             sandboxRequests.OpenRequested += request => request.Answer(allow: true);
-            foreach (var line in new[] { $"open\t{target}\t.\n", "open\t/\thttps://example.com/a\n" })
+            // The first one can't be looked at without an error, which must not stop the others.
+            var expectedLines = 0;
+            foreach (var line in new[] { "open\t/\thttp://\u2100\n", $"open\t{target}\t.\n", "open\t/\thttps://example.com/a\n" })
             {
                 await using (var pipe = new FileStream(Path.Combine(requests, "requests"), FileMode.Open, FileAccess.Write, FileShare.ReadWrite))
                     await pipe.WriteAsync(Encoding.UTF8.GetBytes(line));
 
-                await Task.Delay(300);
+                for (var i = 0; i < 100 && expectedLines > 0 && (!File.Exists(log) || (await File.ReadAllLinesAsync(log)).Length < expectedLines); i++)
+                    await Task.Delay(50);
+
+                expectedLines++;
             }
         });
 

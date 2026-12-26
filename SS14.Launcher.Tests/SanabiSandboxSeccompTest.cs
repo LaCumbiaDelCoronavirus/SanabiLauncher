@@ -16,6 +16,7 @@ public sealed class SanabiSandboxSeccompTest
 {
     private const uint Allowed = 0x7FFF0000;
     private const uint Killed = 0x80000000;
+    private const uint PretendsToWork = 0x00050000;
     private const uint NotPermitted = 0x00050000 | 1;
     private const uint Missing = 0x00050000 | 38;
     private const uint NoSuchFamily = 0x00050000 | 97;
@@ -27,7 +28,7 @@ public sealed class SanabiSandboxSeccompTest
     [TestCase(101u, 117u, NotPermitted, Description = "ptrace")]
     [TestCase(165u, 40u, NotPermitted, Description = "mount")]
     [TestCase(155u, 41u, NotPermitted, Description = "pivot_root")]
-    [TestCase(266u, 36u, NotPermitted, Description = "symlinkat")]
+    [TestCase(266u, 36u, PretendsToWork, Description = "symlinkat")]
     [TestCase(248u, 217u, NotPermitted, Description = "add_key")]
     [TestCase(250u, 219u, NotPermitted, Description = "keyctl")]
     [TestCase(272u, 97u, NotPermitted, Description = "unshare")]

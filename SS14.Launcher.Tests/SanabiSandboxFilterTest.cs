@@ -144,6 +144,8 @@ public sealed class SanabiSandboxFilterTest
     [TestCase("http://localhost:8080/", null)]
     [TestCase("http://router/", null)]
     [TestCase("http://router.lan./", null)]
+    [TestCase("http://\u2100", null)]
+    [TestCase("http://a.\uFF05", null)]
     [TestCase("http://127.0.0.1./", null)]
     [TestCase("https://example.com:8443/a?b=%20c#d", "https://example.com:8443/a?b=%20c#d")]
     [TestCase("https://[2606:4700::1111]/", "https://[2606:4700::1111]/")]

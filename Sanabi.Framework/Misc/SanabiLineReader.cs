@@ -4,13 +4,14 @@ namespace Sanabi.Framework.Misc;
 
 /// <summary>
 ///     Reads lines from something that may be out to fill up the memory, like a hacked game: what a line has beyond the
-///         limit is thrown away.
+///         limit is thrown away. Lines end as in <see cref="TextReader.ReadLine"/>.
 /// </summary>
 public sealed class SanabiLineReader(TextReader reader, int maxLength)
 {
     private readonly char[] _buffer = new char[4096];
     private int _position;
     private int _length;
+    private bool _afterReturn;
 
     /// <returns>The next line, or null at the end.</returns>
     public async ValueTask<string?> ReadLineAsync(CancellationToken cancel = default)
@@ -24,25 +25,29 @@ public sealed class SanabiLineReader(TextReader reader, int maxLength)
                 _position = 0;
                 _length = await reader.ReadAsync(_buffer.AsMemory(), cancel);
                 if (_length == 0)
-                    return any ? Finish() : null;
+                    return any ? line.ToString() : null;
             }
 
+            // The second half of a Windows line end.
+            if (_afterReturn && _buffer[_position] == '\n')
+            {
+                _afterReturn = false;
+                _position++;
+                continue;
+            }
+
+            _afterReturn = false;
             any = true;
             var rest = _buffer.AsMemory(_position, _length - _position);
-            var end = rest.Span.IndexOf('\n');
+            var end = rest.Span.IndexOfAny('\r', '\n');
             var part = end < 0 ? rest : rest[..end];
             line.Append(part[..Math.Min(part.Length, maxLength - line.Length)]);
             _position += end < 0 ? part.Length : part.Length + 1;
 
-            if (end >= 0)
-                return Finish();
-        }
+            if (end < 0)
+                continue;
 
-        string Finish()
-        {
-            if (line.Length > 0 && line[^1] == '\r')
-                line.Length--;
-
+            _afterReturn = rest.Span[end] == '\r';
             return line.ToString();
         }
     }

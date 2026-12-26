@@ -151,7 +151,8 @@ code is in `SS14.Launcher/Models/SanabiSandbox/`, launcher process only.
 - **Everything is denied unless listed.** If the game needs another file, add that one in `SanabiGameSandbox.AddMounts`, not
   its folder. Writable mounts are for data only: never something that is run or loaded without the sandbox, like mods. The game
   can swap what is in there at any time, so never check a path in it and then use it, and never open one with
-  `UseShellExecute`: .NET runs the file if it's a program. It can't make symbolic links, which other programs would follow.
+  `UseShellExecute`: .NET runs the file if it's a program. Making symbolic links only
+  pretends to work there, as other programs would follow them.
 - **Processes**: launcher → its own executable as `SanabiSandboxHost` → `bwrap` → `Sanabi.SandboxStart`, which becomes the
   loader. That program opens two sockets in the sandbox's empty network, passes them out to the host and replaces itself, so
   nothing of the launcher runs next to the game. It's embedded in the launcher, and its files are deleted before the game
@@ -174,7 +175,7 @@ code is in `SS14.Launcher/Models/SanabiSandbox/`, launcher process only.
   and the game's own folder open only after the user agreed. Going to another server is done once the game closed, unless
   the account was changed since. Treat every line as an attacker's.
 - **Can still leak**: the content database shows what servers the user played on, and a name that a proxy on the local
-  network looks up could lead there. Both are written down where they happen.
+  network looks up could lead there, and a server could name the router's public address. All are written down where they happen.
 
 `SanabiGameSandboxTest` tries to get out with shell scripts, `SanabiSandboxFilterTest` covers sound and requests,
 `SanabiSandboxSeccompTest` the system calls. CI runs them on

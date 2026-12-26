@@ -83,7 +83,9 @@ internal sealed class SanabiSandboxNetwork : IDisposable
         // Whatever connects in the end, a proxy included, isn't asked to go there.
         foreach (var host in routes.TcpHosts)
         {
-            if (!host.AllowPrivate && IsLocalName(host.Host))
+            if (IPAddress.TryParse(host.Host.Trim('[', ']'), out var literal))
+                EnsureAllowed(host, literal);
+            else if (!host.AllowPrivate && IsLocalName(host.Host))
                 throw IsLocal(host, host.Host);
         }
 
@@ -316,6 +318,24 @@ internal sealed class SanabiSandboxNetwork : IDisposable
             throw IsLocal(destination, address.ToString());
     }
 
+    /// <summary>
+    ///     Whether two names are for the same computer. Looks them up, so only use this for ones on the local network.
+    /// </summary>
+    public static async Task<bool> IsSameComputerAsync(string first, string second, CancellationToken cancel)
+    {
+        try
+        {
+            var firstAddresses = await Dns.GetHostAddressesAsync(first.Trim('[', ']'), cancel);
+            var secondAddresses = await Dns.GetHostAddressesAsync(second.Trim('[', ']'), cancel);
+            return firstAddresses.Intersect(secondAddresses).Any() ||
+                   (firstAddresses.All(IPAddress.IsLoopback) && secondAddresses.All(IPAddress.IsLoopback));
+        }
+        catch (SocketException)
+        {
+            return false;
+        }
+    }
+
     private static SanabiSandboxException IsLocal(SanabiSandboxDestination destination, string address)
         => new($"{destination.Host} is {address}, which is on this computer or the local network. The sandboxed game may only go there if you connect to that address yourself.");
 
@@ -326,8 +346,8 @@ internal sealed class SanabiSandboxNetwork : IDisposable
 
     /// <summary>
     ///     Whether a public address is this computer's, or that of a neighbour. The server knows where the user connects
-    ///         from, so it could name that. The router's IPv4 address isn't known here, but what answers there is usually
-    ///         open to everybody anyway.
+    ///         from, so it could name that. This doesn't know the router's own IPv4 address: a server that names it can
+    ///         reach what the router offers there to its own network, which with some routers is their settings page.
     /// </summary>
     internal static bool IsOwn(IPAddress address, IEnumerable<IPAddress> ownAddresses)
     {

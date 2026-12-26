@@ -61,7 +61,6 @@ internal static class SanabiSandboxAudio
         4, // DELETE_PLAYBACK_STREAM
         CommandAuthenticate,
         9, // SET_CLIENT_NAME
-        10, // LOOKUP_SINK
         12, // DRAIN_PLAYBACK_STREAM
         14, // GET_PLAYBACK_LATENCY
         41, // CORK_PLAYBACK_STREAM
