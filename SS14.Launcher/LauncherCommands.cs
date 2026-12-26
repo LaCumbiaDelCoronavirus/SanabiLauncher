@@ -51,7 +51,8 @@ public class LauncherCommands
         {
             activeAccount = _loginMgr.ActiveAccount;
 
-            if ((activeAccount == null) || (activeAccount.Status == AccountLoginStatus.Unsure))
+            // Not when it's only unsure whether the login still works: nothing checks that at startup, but connecting does.
+            if (activeAccount == null)
             {
                 await Task.Delay(ConfigConstants.LauncherCommandsRedialWaitTimeout);
             }
@@ -67,7 +68,7 @@ public class LauncherCommands
             return;
         }
 
-        if (activeAccount!.Status != AccountLoginStatus.Available)
+        if (activeAccount.Status == AccountLoginStatus.Expired)
         {
             Log.Warning($"Dropping connect command: Account not available");
             return;

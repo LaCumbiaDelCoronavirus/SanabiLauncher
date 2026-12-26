@@ -15,7 +15,9 @@ using Avalonia.Threading;
 using NUnit.Framework;
 using Sanabi.Framework.Data;
 using Splat;
+using SS14.Launcher.Models;
 using SS14.Launcher.Models.Data;
+using SS14.Launcher.Models.Logins;
 using SS14.Launcher.Models.SanabiProxy;
 using SS14.Launcher.Tests;
 using SS14.Launcher.UiTests;
@@ -77,6 +79,27 @@ public static class SanabiUiTestApp
 
         var window = App.OpenMainWindow();
         return (window, App.MainWindowViewModel!);
+    }
+
+    /// <summary>
+    ///     Makes a made-up account the active one.
+    /// </summary>
+    public static void LogIn(AccountLoginStatus status = AccountLoginStatus.Available)
+    {
+        var id = Guid.NewGuid();
+        Locator.Current.GetRequiredService<DataManager>().AddLogin(new LoginInfo
+        {
+            UserId = id,
+            Username = "stored",
+            Token = new LoginToken("token", DateTimeOffset.UtcNow.AddDays(30)),
+        });
+
+        var logins = Locator.Current.GetRequiredService<LoginManager>();
+        var account = (LoginManager.ActiveLoginData)logins.Logins.Lookup(id).Value;
+        account.SupportedAuthServers = [new AuthServerInfo(ConfigConstants.AuthUrl)]; // Or they'd be read from the disk.
+        account.SetStatus(status);
+        // SetActiveAccount would load the account's settings from the disk.
+        typeof(LoginManager).GetProperty(nameof(LoginManager.ActiveAccount))!.SetValue(logins, account);
     }
 
     public static async Task<ServerListTabViewModel> OpenServersTab(MainWindowViewModel viewModel)

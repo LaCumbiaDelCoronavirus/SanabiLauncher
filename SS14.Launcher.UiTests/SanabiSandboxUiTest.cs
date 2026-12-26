@@ -97,7 +97,7 @@ public sealed class SanabiSandboxUiTest
             return SanabiUiTestApp.Answer(request);
         });
         var (window, viewModel) = SanabiUiTestApp.Start(handler);
-        LogIn();
+        SanabiUiTestApp.LogIn();
 
         var directory = Directory.CreateTempSubdirectory("sandbox-ui").FullName;
         using var requests = new SanabiSandboxRequests(directory, directory, serverHost: null);
@@ -136,24 +136,6 @@ public sealed class SanabiSandboxUiTest
             => request.Uri.AbsoluteUri == "http://other.example.com:1213/info";
 
         static string Hex(string text) => Convert.ToHexString(Encoding.UTF8.GetBytes(text));
-    }
-
-    private static void LogIn()
-    {
-        var id = Guid.NewGuid();
-        Locator.Current.GetRequiredService<DataManager>().AddLogin(new LoginInfo
-        {
-            UserId = id,
-            Username = "stored",
-            Token = new LoginToken("token", DateTimeOffset.UtcNow.AddDays(30)),
-        });
-
-        var logins = Locator.Current.GetRequiredService<LoginManager>();
-        var account = (LoginManager.ActiveLoginData)logins.Logins.Lookup(id).Value;
-        account.SupportedAuthServers = [new AuthServerInfo(ConfigConstants.AuthUrl)]; // Or they'd be read from the disk.
-        account.SetStatus(AccountLoginStatus.Available);
-        // SetActiveAccount would load the account's settings from the disk.
-        typeof(LoginManager).GetProperty(nameof(LoginManager.ActiveAccount))!.SetValue(logins, account);
     }
 
     [AvaloniaTest]
