@@ -138,7 +138,7 @@ public sealed class SanabiGameSandboxTest
             for process in /proc/[0-9]*; do tr '\0' ' ' < $process/cmdline; echo; done
             """);
 
-        Assert.That(output, Does.Not.Contain("sees the launcher").And.Not.Contain(SanabiSandboxHost.Argument));
+        Assert.That(output, Does.Contain("SS14.Loader").And.Not.Contain("sees the launcher").And.Not.Contain(SanabiSandboxHost.Argument));
     }
 
     [Test]
@@ -147,20 +147,56 @@ public sealed class SanabiGameSandboxTest
         var output = await RunAsync("""
             grep -E '^(Seccomp|NoNewPrivs|CapEff):' /proc/self/status | tr -s '\t ' ' '
             unshare --user true 2>/dev/null && echo 'new namespace'
+            ln -s /etc/passwd /tmp/link && [ ! -L /tmp/link ] && echo 'no link' # SanabiSandboxSeccompTest has the others.
+            touch /tmp/file && ln /tmp/file /tmp/same && echo 'works otherwise'
             """);
 
-        Assert.That(output.Trim().Split('\n'), Is.EquivalentTo(new[] { "CapEff: 0000000000000000", "NoNewPrivs: 1", "Seccomp: 2" }));
+        Assert.That(output.Trim().Split('\n'), Is.EquivalentTo(new[]
+        {
+            "CapEff: 0000000000000000", "NoNewPrivs: 1", "Seccomp: 2", "no link", "works otherwise",
+        }));
+    }
+
+    [Test]
+    public async Task KnowsTheHardwareIdOnlyIfAllowed([Values] bool allowed)
+    {
+        var file = Path.Combine(_directory, "share", "Space Station 14", ".hwid");
+        var output = await RunAsync($"cat '{file}' 2>/dev/null | wc -c; LC_ALL=C ls -A '{Path.GetDirectoryName(file)}'", withHardwareId: allowed);
+        Assert.That(output, Is.EqualTo(allowed ? "32\n.hwid\ndata\n" : "0\ndata\n"));
+        Assert.That(File.Exists(file), Is.EqualTo(allowed));
+    }
+
+    [Test]
+    public async Task CannotGetAtTheMonitors()
+    {
+        const string script = "cat /sys/class/drm/*/edid 2>/dev/null | wc -c; ls /dev/dri 2>/dev/null | grep -c card; ls /dev/dri 2>/dev/null | grep -c render";
+        var unconfined = RunUnconfined(script).Split('\n');
+        if (unconfined[0] == "0")
+            Assert.Ignore("There's no monitor to hide.");
+
+        Assert.That((await RunAsync(script)).Split('\n'), Is.EqualTo(new[] { "0", "0", unconfined[2], "" }));
     }
 
     [Test]
     public async Task EnvironmentIsLimited()
     {
-        var output = await RunAsync("env", startInfo =>
+        var libraries = Environment.GetEnvironmentVariable("LD_LIBRARY_PATH");
+        string output;
+        try
         {
-            startInfo.Environment["GITHUB_TOKEN"] = Secret;
-            startInfo.Environment["ROBUST_AUTH_USERID"] = "someone";
-        });
+            Environment.SetEnvironmentVariable("LD_LIBRARY_PATH", "/opt/other:/nix/store/a/lib:/nix/store/b/lib");
+            output = await RunAsync("env", startInfo =>
+            {
+                startInfo.Environment["GITHUB_TOKEN"] = Secret;
+                startInfo.Environment["ROBUST_AUTH_USERID"] = "someone";
+            });
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("LD_LIBRARY_PATH", libraries);
+        }
 
+        Assert.That(output, Does.Contain("LD_LIBRARY_PATH=/nix/store/a/lib:/nix/store/b/lib\n"));
         Assert.That(output, Does.Contain("ROBUST_AUTH_USERID=someone"));
         Assert.That(output, Does.Not.Contain(Secret));
     }
@@ -209,17 +245,18 @@ public sealed class SanabiGameSandboxTest
                 exec 3<>/dev/tcp/127.0.0.1/1080
                 printf '\x05\x01\x00' >&3
                 head -c 2 <&3 >/dev/null
-                printf "\\x05\\x01\\x00\\x01\\x7f\\x00\\x00\\x01\\x$(printf %02x $(($1 / 256)))\\x$(printf %02x $(($1 % 256)))" >&3
+                printf "\\x05\\x01\\x00\\x01\\x7f\\x00\\x00\\x0$2\\x$(printf %02x $(($1 / 256)))\\x$(printf %02x $(($1 % 256)))" >&3
                 echo "result $(head -c 10 <&3 | od -An -tu1 -j1 -N1 | tr -d ' ')"
                 exec 4<&3
             }
-            request {{otherPort}}
-            request {{allowedPort}}
+            request {{otherPort}} 1
+            request {{allowedPort}} 2
+            request {{allowedPort}} 1
             timeout 5 head -c 7 <&4
             """, routes: routes);
 
         // 2 is "not allowed by ruleset" and 0 success.
-        Assert.That(output, Is.EqualTo("result 2\nresult 0\nwelcome"));
+        Assert.That(output, Is.EqualTo("result 2\nresult 2\nresult 0\nwelcome"));
         Assert.That(other.Pending(), Is.False);
     }
 
@@ -246,6 +283,77 @@ public sealed class SanabiGameSandboxTest
         var routes = new SanabiSandboxRoutes(new SanabiSandboxDestination("127.0.0.1", 53, AllowPrivate: false), [], Proxy: null);
         await AssertRefusedAsync(() => RunAsync("echo started", routes: routes), "local network");
     }
+
+    /// <summary>
+    ///     Neither the proxy's TCP nor the relay for UDP may be asked to. <see cref="FakeSocks5Server"/> would do it.
+    /// </summary>
+    [TestCase("192.168.1.1")]
+    [TestCase("localhost")]
+    [TestCase("localhost.")]
+    [TestCase("127.0.0.1.")]
+    public async Task ServerCannotSendItToTheLocalNetworkOfAProxy(string host)
+    {
+        await using var proxy = new FakeSocks5Server();
+        var endpoint = new SanabiProxyEndpoint { Host = "127.0.0.1", Port = proxy.Port };
+        await using var relay = await SanabiSocks5UdpRelay.StartAsync(endpoint, host, 53, CancellationToken.None);
+
+        using var session = new Connector.ClientSession();
+        await session.RouteThroughSandboxAsync(new Uri($"udp://{host}:53"), new Uri("ss14://server.example.com"), relay);
+        var routes = new SanabiSandboxRoutes(session.SandboxGameServer, session.SandboxTcpHosts, endpoint);
+        await AssertRefusedAsync(() => RunAsync("echo started", routes: routes), "local network");
+    }
+
+    [Test]
+    public void NameOfTheServerCannotLeadToTheLocalNetwork()
+    {
+        // What the name turned out to be.
+        var destination = new SanabiSandboxDestination("server.example.com", Port: null, AllowPrivate: false);
+        Assert.That(() => SanabiSandboxNetwork.EnsureAllowed(destination, IPAddress.Loopback), Throws.TypeOf<SanabiSandboxException>());
+        Assert.That(() => SanabiSandboxNetwork.EnsureAllowed(destination, IPAddress.Parse("8.8.8.8")), Throws.Nothing);
+    }
+
+    [TestCase("ss14://localhost", "udp://localhost:1212", true, true)]
+    [TestCase("ss14://localhost", "udp://127.0.0.1:1212", true, true)]
+    [TestCase("ss14://localhost", "udp://192.168.1.1:53", false, true)]
+    [TestCase("ss14://192.168.1.5", "udp://192.168.1.5:1212", true, true)]
+    [TestCase("ss14://192.168.1.5", "udp://192.168.1.1:53", false, true)]
+    [TestCase("ss14://server.example.com", "udp://192.168.1.1:53", false, false)]
+    [TestCase("ss14://server.example.com", "udp://server.example.com:1212", false, false)]
+    public async Task OnlyTheUserChoosesLocalServers(string userAddress, string serverAddress, bool serverMayBeLocal, bool userMayBeLocal)
+    {
+        using var session = new Connector.ClientSession();
+        var gameAddress = await session.RouteThroughSandboxAsync(new Uri(serverAddress), new Uri(userAddress), relay: null);
+        Assert.That(gameAddress.Host, Is.EqualTo("127.0.0.1"));
+        Assert.That(session.SandboxGameServer!.AllowPrivate, Is.EqualTo(serverMayBeLocal));
+        Assert.That(session.SandboxTcpHosts.ConvertAll(host => host.AllowPrivate), Is.EqualTo(new[] { serverMayBeLocal, userMayBeLocal }));
+    }
+
+    [TestCase("udp://server.example.com:443", 1212)]
+    [TestCase("udp://server.example.com:1024", 1024)]
+    public async Task PortsTheGameCannotOpenAreReplaced(string serverAddress, int expected)
+    {
+        using var session = new Connector.ClientSession();
+        Assert.That((await session.RouteThroughSandboxAsync(new Uri(serverAddress), userAddress: null, relay: null)).Port, Is.EqualTo(expected));
+        Assert.That(session.SandboxUdpPort, Is.EqualTo(expected));
+        Assert.That(session.SandboxGameServer!.Port, Is.EqualTo(new Uri(serverAddress).Port));
+    }
+
+    [TestCase("203.0.113.7", true)]
+    [TestCase("::ffff:203.0.113.7", true)]
+    [TestCase("203.0.113.8", false)]
+    [TestCase("2001:db8:1:2::99", true, Description = "A neighbour")]
+    [TestCase("2001:db8:1:3::1", false)]
+    public void OwnPublicAddresses(string address, bool expected)
+    {
+        var own = new[] { IPAddress.Parse("203.0.113.7"), IPAddress.Parse("2001:db8:1:2::1") };
+        Assert.That(SanabiSandboxNetwork.IsOwn(IPAddress.Parse(address), own), Is.EqualTo(expected));
+    }
+
+    [TestCase("localhost.", true)]
+    [TestCase("router.lan.", true)]
+    [TestCase("nas.home.arpa", true)]
+    [TestCase("server.example.com.", false)]
+    public void LocalNames(string name, bool expected) => Assert.That(SanabiSandboxNetwork.IsLocalName(name), Is.EqualTo(expected));
 
     [TestCase("8.8.8.8", true)]
     [TestCase("2606:4700::1111", true)]
@@ -292,6 +400,46 @@ public sealed class SanabiGameSandboxTest
         Assert.That(output.Trim(), Is.EqualTo("readable"));
         using var after = SanabiContentInstall.OpenDb(_directory);
         Assert.That(after.ExecuteScalar<long>("SELECT COUNT(*) FROM RunningClient"), Is.Zero);
+    }
+
+    /// <summary>
+    ///     What <c>Sanabi.SandboxStart</c> did before it became the game must not be there anymore.
+    /// </summary>
+    [Test]
+    public async Task NothingIsLeftOfTheStart()
+    {
+        var output = await RunAsync("""
+            ls /proc/$$/fd > "$HOME/open"
+            echo "files: $(ls -A /run/launcher/start; ls -A /tmp | grep -v '^sandbox-test')"
+            echo "variables: $(env | grep -c EnableDiagnostics)"
+            echo "processes: $(cat /proc/[0-9]*/comm | grep -vxE 'bwrap|bash|SS14.Loader|cat|grep|tr' | tr '\n' ' ')"
+            echo "open: $(grep -vxE '0|1|2|255' "$HOME/open" | wc -l)" # The last one is the shell's.
+            echo "arguments: $(tr '\0' ' ' < /proc/1/cmdline)"
+            """);
+
+        Assert.That(output, Does.Contain("files: \n"));
+        Assert.That(output, Does.Contain("variables: 0\n"));
+        Assert.That(output, Does.Contain("processes: \n"));
+        Assert.That(output, Does.Contain("open: 0\n"));
+
+        // Where things are outside of the sandbox.
+        Assert.That(output, Does.Contain("arguments: /").And.Not.Contain(_compositor.Path).And.Not.Contain("/run/user"));
+    }
+
+    [Test]
+    public async Task InheritsNothingFromTheLauncher()
+    {
+        var folder = SanabiSandboxNative.OpenInheritable(_directory);
+        try
+        {
+            const string script = "ls -l /proc/$$/fd /proc/1/fd | grep -oE '/.*sandbox-test[^/]*$'; echo done";
+            Assert.That(RunUnconfined(script), Does.Contain(_directory));
+            Assert.That((await RunAsync(script)).Trim(), Is.EqualTo("done"));
+        }
+        finally
+        {
+            SanabiSandboxNative.CloseDescriptor(folder);
+        }
     }
 
     [Test]
@@ -358,7 +506,6 @@ public sealed class SanabiGameSandboxTest
         var connector = (Connector)RuntimeHelpers.GetUninitializedObject(typeof(Connector));
         SetField(connector, "_cfg", cfg);
         SetField(connector, "_engineManager", engines);
-        var sessionType = typeof(Connector).GetNestedType("ClientSession", BindingFlags.NonPublic)!;
         var launch = typeof(Connector).GetMethod("LaunchClient", BindingFlags.NonPublic | BindingFlags.Instance)!;
 
         var before = Environment.GetEnvironmentVariable("WAYLAND_DISPLAY");
@@ -367,15 +514,16 @@ public sealed class SanabiGameSandboxTest
         {
             Environment.SetEnvironmentVariable("WAYLAND_DISPLAY", waylandDisplay);
             Environment.SetEnvironmentVariable("DISPLAY", null);
-            using var session = (IDisposable)Activator.CreateInstance(sessionType)!;
+            using var session = new Connector.ClientSession();
             using var process = await (Task<Process?>)launch.Invoke(connector,
                 [new ContentLaunchInfo(0, [("Robust", engineVersion)]), Array.Empty<string>(), new List<(string, string)>(), null, session, false, null])!;
-            Assert.That(Path.GetFileName(process!.StartInfo.FileName), Is.EqualTo("bwrap"));
+            Assert.That(process!.StartInfo.ArgumentList, Does.Contain(SanabiSandboxHost.Argument));
+            Assert.That(Connector.IsSandboxedGameRunning, Is.True);
+            await AssertRequestsArriveAsync(session.Sandbox!);
             await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(20));
 
-            var capture = (SanabiClientOutputCapture)sessionType.GetProperty("ClientOutput")!.GetValue(session)!;
-            await capture.WaitForDrainAsync();
-            return string.Join('\n', capture.GetTail());
+            await session.ClientOutput!.WaitForDrainAsync();
+            return string.Join('\n', session.ClientOutput.GetTail());
         }
         finally
         {
@@ -383,6 +531,30 @@ public sealed class SanabiGameSandboxTest
             Environment.SetEnvironmentVariable("DISPLAY", x11Before);
             File.Delete(enginePath);
             cfg.Close();
+        }
+    }
+
+    private static async Task AssertRequestsArriveAsync(SanabiGameSandbox sandbox)
+    {
+        var requested = new TaskCompletionSource<string>();
+        Connector.SandboxOpenRequested += OnRequested;
+        try
+        {
+            var directory = (string)typeof(SanabiGameSandbox).GetField("_directory", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(sandbox)!;
+            await using (var pipe = new FileStream(Path.Combine(directory, "requests"), FileMode.Open, FileAccess.Write, FileShare.ReadWrite))
+                await pipe.WriteAsync("open\t/\thttps://example.com/\n"u8.ToArray());
+
+            Assert.That(await requested.Task.WaitAsync(TimeSpan.FromSeconds(5)), Is.EqualTo("https://example.com/"));
+        }
+        finally
+        {
+            Connector.SandboxOpenRequested -= OnRequested;
+        }
+
+        void OnRequested(SanabiSandboxOpenRequest request)
+        {
+            request.Answer(allow: false);
+            requested.TrySetResult(request.Target);
         }
     }
 
@@ -411,8 +583,40 @@ public sealed class SanabiGameSandboxTest
         using var process = Process.Start(startInfo)!;
         await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(20));
 
-        Assert.That(asked, Is.EqualTo(new[] { "https://example.com/a?b=c%20d", Path.Combine(data, "replays") }));
+        Assert.That(asked, Is.EqualTo(new[] { "https://example.com/a?b=c%20d", data }));
         Assert.That(sandbox.Requests.Redial, Is.EqualTo((new Uri("ss14://other.example.com:1213"), "full")));
+    }
+
+    /// <summary>
+    ///     .NET would run a file rather than open it.
+    /// </summary>
+    [Test]
+    public async Task NeverRunsWhatItOpens()
+    {
+        var log = Path.Combine(_directory, "opened");
+        var target = Path.Combine(_directory, "target");
+        var requests = Directory.CreateDirectory(Path.Combine(_directory, "requests")).FullName;
+        await WriteProgramAsync(target, $"echo 'ran it' >> '{log}'");
+
+        await WithProgramAsync("xdg-open", $"echo \"$@\" >> '{log}'", async () =>
+        {
+            using var sandboxRequests = new SanabiSandboxRequests(requests, target, serverHost: null);
+            sandboxRequests.OpenRequested += request => request.Answer(allow: true);
+            // The first one can't be looked at without an error, which must not stop the others.
+            var expectedLines = 0;
+            foreach (var line in new[] { "open\t/\thttp://\u2100\n", $"open\t{target}\t.\n", "open\t/\thttps://example.com/a\n" })
+            {
+                await using (var pipe = new FileStream(Path.Combine(requests, "requests"), FileMode.Open, FileAccess.Write, FileShare.ReadWrite))
+                    await pipe.WriteAsync(Encoding.UTF8.GetBytes(line));
+
+                for (var i = 0; i < 100 && expectedLines > 0 && (!File.Exists(log) || (await File.ReadAllLinesAsync(log)).Length < expectedLines); i++)
+                    await Task.Delay(50);
+
+                expectedLines++;
+            }
+        });
+
+        Assert.That(await File.ReadAllLinesAsync(log), Is.EqualTo(new[] { target, "https://example.com/a" }));
     }
 
     [Test]
@@ -470,28 +674,38 @@ public sealed class SanabiGameSandboxTest
         });
 
     /// <param name="cage">A script to use instead of cage.</param>
-    private async Task RunOnX11Async(string cage, Func<Task> action)
+    private Task RunOnX11Async(string cage, Func<Task> action)
+        => WithProgramAsync(SanabiNestedDisplay.ProgramName, cage, action, ("WAYLAND_DISPLAY", null), ("DISPLAY", ":99"));
+
+    /// <summary>
+    ///     Does something while a script takes the place of a program, and with other environment variables.
+    /// </summary>
+    private async Task WithProgramAsync(string name, string script, Func<Task> action, params (string Name, string? Value)[] variables)
     {
         var programs = Path.Combine(_directory, "programs");
         Directory.CreateDirectory(programs);
-        var program = Path.Combine(programs, SanabiNestedDisplay.ProgramName);
-        await File.WriteAllTextAsync(program, "#!/bin/sh\n" + cage);
-        File.SetUnixFileMode(program, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        await WriteProgramAsync(Path.Combine(programs, name), script);
 
-        string[] names = ["PATH", "WAYLAND_DISPLAY", "DISPLAY"];
-        var before = Array.ConvertAll(names, Environment.GetEnvironmentVariable);
+        variables = [("PATH", $"{programs}:{Environment.GetEnvironmentVariable("PATH")}"), .. variables];
+        var before = Array.ConvertAll(variables, variable => Environment.GetEnvironmentVariable(variable.Name));
         try
         {
-            Environment.SetEnvironmentVariable("PATH", $"{programs}:{before[0]}");
-            Environment.SetEnvironmentVariable("WAYLAND_DISPLAY", null);
-            Environment.SetEnvironmentVariable("DISPLAY", ":99");
+            foreach (var (variable, value) in variables)
+                Environment.SetEnvironmentVariable(variable, value);
+
             await action();
         }
         finally
         {
-            for (var i = 0; i < names.Length; i++)
-                Environment.SetEnvironmentVariable(names[i], before[i]);
+            for (var i = 0; i < variables.Length; i++)
+                Environment.SetEnvironmentVariable(variables[i].Name, before[i]);
         }
+    }
+
+    private static async Task WriteProgramAsync(string path, string script)
+    {
+        await File.WriteAllTextAsync(path, "#!/bin/sh\n" + script);
+        File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
     }
 
     private static string Hex(string text) => Convert.ToHexString(Encoding.UTF8.GetBytes(text));
@@ -507,12 +721,13 @@ public sealed class SanabiGameSandboxTest
         Action<ProcessStartInfo>? configure = null,
         SanabiSandboxRoutes? routes = null,
         FakeCompositor? compositor = null,
-        Action? whileRunning = null)
+        Action? whileRunning = null,
+        bool withHardwareId = false)
     {
         var startInfo = await PrepareAsync(script);
         configure?.Invoke(startInfo);
 
-        using var sandbox = await EnterAsync(startInfo, routes ?? new SanabiSandboxRoutes(null, [], Proxy: null), compositor ?? _compositor);
+        using var sandbox = await EnterAsync(startInfo, routes ?? new SanabiSandboxRoutes(null, [], Proxy: null), compositor ?? _compositor, withHardwareId);
         using var process = Process.Start(startInfo)!;
         sandbox.RegisterClient(process, 7);
         var output = process.StandardOutput.ReadToEndAsync();
@@ -527,8 +742,12 @@ public sealed class SanabiGameSandboxTest
         return await output;
     }
 
-    private static Task<SanabiGameSandbox> EnterAsync(ProcessStartInfo startInfo, SanabiSandboxRoutes routes, FakeCompositor? compositor)
-        => SanabiGameSandbox.EnterAsync(startInfo, routes, pipeNames: [], GamePort, serverHost: null, withMods: false, compositor?.Path);
+    private static Task<SanabiGameSandbox> EnterAsync(
+        ProcessStartInfo startInfo,
+        SanabiSandboxRoutes routes,
+        FakeCompositor? compositor,
+        bool withHardwareId = false)
+        => SanabiGameSandbox.EnterAsync(startInfo, routes, pipeNames: [], GamePort, serverHost: null, withMods: false, withHardwareId, compositor?.Path);
 
     private async Task<ProcessStartInfo> PrepareAsync(string script)
     {

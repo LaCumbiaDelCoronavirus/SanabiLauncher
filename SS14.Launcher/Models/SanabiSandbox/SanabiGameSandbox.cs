@@ -24,8 +24,9 @@ namespace SS14.Launcher.Models.SanabiSandbox;
 ///     Nothing is visible to the game unless it's listed in <see cref="AddMounts"/>, and nothing is reachable unless
 ///         <see cref="SanabiSandboxRoutes"/> allows it. If any part can't be set up, the launch fails.
 ///
-///     What the game can still get at: the login token of the account that is playing, its own settings and replays, and
-///         the graphics driver. It can play sound but not record any, see <see cref="SanabiSandboxAudio"/>, and has to ask
+///     What the game can still get at: the login token of the account that is playing, its own settings and replays, the
+///         downloaded content of all servers (which says where the user has played), the graphics driver, and the hardware ID
+///         if it isn't off or spoofed. While it runs, it can also block writes to the content database. It can play sound but not record any, see <see cref="SanabiSandboxAudio"/>, and has to ask
 ///         to open links and switch servers, see <see cref="SanabiSandboxRequests"/>.
 /// </summary>
 internal sealed class SanabiGameSandbox : IDisposable
@@ -37,6 +38,7 @@ internal sealed class SanabiGameSandbox : IDisposable
 
     private const string GameWaylandDisplay = "wayland-0";
     private const int HardwareIdLength = 32;
+    private const string LibraryPathName = "LD_LIBRARY_PATH";
 
     private static readonly string[] EnvironmentNames =
     [
@@ -99,6 +101,7 @@ internal sealed class SanabiGameSandbox : IDisposable
     /// <param name="udpPort">The port on 127.0.0.1 that the game expects its server on.</param>
     /// <param name="serverHost">The host that the user connected to, if any.</param>
     /// <param name="withMods">Whether the game loads the user's mods.</param>
+    /// <param name="withHardwareId">Whether the game may know the real hardware ID.</param>
     /// <param name="compositorSocket">Defaults to the one of this session, or a new one on X11.</param>
     /// <exception cref="SanabiSandboxException">The sandbox can't be set up. Don't start the game then.</exception>
     public static async Task<SanabiGameSandbox> EnterAsync(
@@ -108,6 +111,7 @@ internal sealed class SanabiGameSandbox : IDisposable
         int? udpPort,
         string? serverHost,
         bool withMods,
+        bool withHardwareId,
         string? compositorSocket = null,
         CancellationToken cancel = default)
     {
@@ -138,12 +142,12 @@ internal sealed class SanabiGameSandbox : IDisposable
             var plan = new SanabiSandboxPlan
             {
                 Bubblewrap = bubblewrap,
-                Arguments = sandbox.BuildArguments(startInfo, pipeNames, runtimeDirectory, withMods),
+                Options = sandbox.BuildOptions(startInfo, pipeNames, runtimeDirectory, withMods, withHardwareId),
+                Command = [startInfo.FileName, .. startInfo.ArgumentList],
                 Environment = sandbox.BuildEnvironment(startInfo),
                 UdpPort = udpPort,
                 SocksPort = SocksPort,
                 SoundServer = sandbox._soundServer,
-                LauncherNetwork = SanabiSandboxHost.GetNetworkNamespace(),
             };
 
             await File.WriteAllBytesAsync(Path.Combine(directory, SanabiSandboxHost.SeccompFileName), filter, cancel);
@@ -152,7 +156,7 @@ internal sealed class SanabiGameSandbox : IDisposable
                 JsonSerializer.SerializeToUtf8Bytes(plan, SanabiSandboxJsonContext.Default.SanabiSandboxPlan),
                 cancel);
 
-            StartHostInstead(startInfo, bubblewrap, directory);
+            StartHostInstead(startInfo, directory);
             return sandbox;
         }
         catch (Exception e)
@@ -206,28 +210,24 @@ internal sealed class SanabiGameSandbox : IDisposable
         _content.ExecuteScalar<long>("SELECT COUNT(*) FROM sqlite_master");
     }
 
-    private List<string> BuildArguments(
+    private List<string> BuildOptions(
         ProcessStartInfo startInfo,
         IEnumerable<string> pipeNames,
         string runtimeDirectory,
-        bool withMods)
+        bool withMods,
+        bool withHardwareId)
     {
-        var arguments = new List<string>
-        {
-            // The network is already isolated: see SanabiSandboxHost.
-            "--unshare-user", "--unshare-ipc", "--unshare-pid", "--unshare-uts", "--unshare-cgroup-try",
-            "--disable-userns",
-            "--cap-drop", "ALL",
+        List<string> arguments =
+        [
+            // SanabiSandboxCheck tries these.
+            .. SanabiSandboxCheck.IsolationOptions,
+            "--unshare-cgroup-try",
             "--hostname", "localhost",
             "--new-session",
             "--die-with-parent",
-        };
+        ];
 
-        AddMounts(arguments, startInfo, pipeNames, runtimeDirectory, withMods);
-
-        arguments.Add("--");
-        arguments.Add(startInfo.FileName);
-        arguments.AddRange(startInfo.ArgumentList);
+        AddMounts(arguments, startInfo, pipeNames, runtimeDirectory, withMods, withHardwareId);
         return arguments;
     }
 
@@ -236,7 +236,8 @@ internal sealed class SanabiGameSandbox : IDisposable
         ProcessStartInfo startInfo,
         IEnumerable<string> pipeNames,
         string runtimeDirectory,
-        bool withMods)
+        bool withMods,
+        bool withHardwareId)
     {
         ReadOnly("/usr");
         foreach (var path in new[] { "/bin", "/sbin", "/lib", "/lib64" })
@@ -285,7 +286,8 @@ internal sealed class SanabiGameSandbox : IDisposable
         var userData = Path.Combine(gameData, "data");
         Directory.CreateDirectory(userData);
         arguments.AddRange(["--bind", userData, userData]);
-        ReadOnly(EnsureHardwareId(gameData));
+        if (withHardwareId)
+            ReadOnly(EnsureHardwareId(gameData));
 
         if (withMods)
         {
@@ -312,9 +314,6 @@ internal sealed class SanabiGameSandbox : IDisposable
         }
 
         arguments.AddRange(Requests.GetMountArguments());
-
-        // The folders that were created to put all this in.
-        arguments.AddRange(["--remount-ro", "/"]);
         return;
 
         void ReadOnly(string path, bool optional = false)
@@ -326,7 +325,14 @@ internal sealed class SanabiGameSandbox : IDisposable
 
     private static void AddGraphics(List<string> arguments)
     {
-        arguments.AddRange(["--dev-bind-try", "/dev/dri", "/dev/dri"]);
+        // Only for drawing. The other files there are for controlling the monitors: they tell their serial numbers, and could
+        // be used to look at the screen while the desktop isn't using it.
+        if (Directory.Exists("/dev/dri"))
+        {
+            foreach (var path in Directory.EnumerateFileSystemEntries("/dev/dri", "renderD*"))
+                arguments.AddRange(["--dev-bind-try", path, path]);
+        }
+
         foreach (var path in Directory.EnumerateFileSystemEntries("/dev", "nvidia*"))
             arguments.AddRange(["--dev-bind-try", path, path]);
 
@@ -343,7 +349,21 @@ internal sealed class SanabiGameSandbox : IDisposable
             .Distinct();
 
         foreach (var device in devices)
+        {
             arguments.AddRange(["--ro-bind-try", device, device]);
+
+            // What the monitors say about themselves, including their serial numbers. This makes the files unreadable.
+            foreach (var card in EnumerateFolders(Path.Combine(device, "drm"), "card*"))
+            {
+                foreach (var connection in EnumerateFolders(card, Path.GetFileName(card) + "-*"))
+                    arguments.AddRange(["--ro-bind-try", "/dev/null", Path.Combine(connection, "edid")]);
+            }
+        }
+
+        return;
+
+        static string[] EnumerateFolders(string path, string pattern)
+            => Directory.Exists(path) ? Directory.GetDirectories(path, pattern) : [];
     }
 
     /// <summary>
@@ -395,6 +415,9 @@ internal sealed class SanabiGameSandbox : IDisposable
                             EnvironmentPrefixes.Any(prefix => pair.Key.StartsWith(prefix, StringComparison.Ordinal))))
             .ToDictionary(pair => pair.Key, pair => pair.Value!);
 
+        if (GetNixLibraryPath() is { } libraryPath)
+            environment[LibraryPathName] = libraryPath;
+
         environment["PATH"] = $"{SanabiSandboxRequests.MountedProgramDirectory}:/usr/bin:/bin";
         environment["SS14_LAUNCHER_PATH"] = SanabiSandboxRequests.MountedLauncherPath;
         environment["WAYLAND_DISPLAY"] = GameWaylandDisplay;
@@ -410,21 +433,14 @@ internal sealed class SanabiGameSandbox : IDisposable
         return environment;
     }
 
-    private static void StartHostInstead(ProcessStartInfo startInfo, string bubblewrap, string directory)
+    private static void StartHostInstead(ProcessStartInfo startInfo, string directory)
     {
-        startInfo.FileName = bubblewrap;
+        startInfo.FileName = Path.Combine(SanabiSandboxHost.GetRuntimeRoot(), "dotnet");
         startInfo.WorkingDirectory = "/";
         startInfo.ArgumentList.Clear();
-        foreach (var argument in new[]
-                 {
-                     "--unshare-user", "--unshare-net", "--dev-bind", "/", "/", "--",
-                     Path.Combine(SanabiSandboxHost.GetRuntimeRoot(), "dotnet"),
-                     typeof(SanabiSandboxHost).Assembly.Location,
-                     SanabiSandboxHost.Argument, directory,
-                 })
-        {
-            startInfo.ArgumentList.Add(argument);
-        }
+        startInfo.ArgumentList.Add(typeof(SanabiSandboxHost).Assembly.Location);
+        startInfo.ArgumentList.Add(SanabiSandboxHost.Argument);
+        startInfo.ArgumentList.Add(directory);
 
         // Otherwise the game could read what is typed into the terminal that the launcher was started from.
         startInfo.RedirectStandardInput = true;
@@ -433,6 +449,21 @@ internal sealed class SanabiGameSandbox : IDisposable
         startInfo.Environment.Clear();
         startInfo.Environment["PATH"] = "/usr/bin:/bin";
         startInfo.Environment["HOME"] = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (GetNixLibraryPath() is { } libraryPath)
+            startInfo.Environment[LibraryPathName] = libraryPath;
+    }
+
+    /// <summary>
+    ///     NixOS has no folder for all libraries, so programs are started with a list of them. Only those: other folders
+    ///         aren't there in the sandbox.
+    /// </summary>
+    private static string? GetNixLibraryPath()
+    {
+        var folders = (Environment.GetEnvironmentVariable(LibraryPathName) ?? "")
+            .Split(':')
+            .Where(folder => folder.StartsWith("/nix/store/", StringComparison.Ordinal));
+
+        return string.Join(':', folders) is { Length: > 0 } path ? path : null;
     }
 
     public void Dispose()

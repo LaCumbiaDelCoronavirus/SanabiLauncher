@@ -17,7 +17,24 @@ internal static class SanabiSandboxCheck
     // --disable-userns was added in it.
     private static readonly Version MinimumBubblewrapVersion = new(0, 8, 0);
 
+    /// <summary>
+    ///     What cuts the game off from the rest of the system, apart from which files it gets. Systems may refuse these.
+    /// </summary>
+    public static readonly string[] IsolationOptions =
+    [
+        "--unshare-user", "--unshare-net", "--unshare-ipc", "--unshare-pid", "--unshare-uts",
+        "--disable-userns",
+        "--cap-drop", "ALL",
+    ];
+
     private const string AppArmorRestrictionPath = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
+
+    // Ubuntu 24.04 has AppArmor rules that let bubblewrap create sandboxes, but doesn't use them. Later ones do.
+    private const string AppArmorRulesPath = "/etc/apparmor.d/bwrap-userns-restrict";
+    private const string AllowInAppArmorCommand =
+        "sudo apt install apparmor-profiles && " +
+        "sudo ln -s /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/ && " +
+        "sudo systemctl reload apparmor";
 
     // By the ID in /etc/os-release, or what ID_LIKE says it's based on. Null for what it doesn't have.
     private static readonly Dictionary<string, (string Command, string Bubblewrap, string? Cage)> InstallCommands = new()
@@ -100,14 +117,9 @@ internal static class SanabiSandboxCheck
             };
         }
 
-        // One in another, like for the game. AppArmor's usual rules for bubblewrap only allow the outer one.
         var (exitCode, error) = await RunAsync(
             path,
-            [
-                "--unshare-user", "--unshare-net", "--dev-bind", "/", "/", "--", path,
-                "--unshare-user", "--unshare-ipc", "--unshare-pid", "--unshare-uts", "--disable-userns", "--cap-drop", "ALL",
-                "--ro-bind", "/", "/", "--proc", "/proc", "--dev", "/dev", "--", "true",
-            ],
+            [.. IsolationOptions, "--ro-bind", "/", "/", "--proc", "/proc", "--dev", "/dev", "--", "true"],
             cancel);
         if (exitCode != 0)
         {
@@ -147,15 +159,22 @@ internal static class SanabiSandboxCheck
     }
 
     /// <summary>
-    ///     How to install what's missing, or null if that's unknown or not possible with a command.
+    ///     A command that fixes the problem, or null if there's none or it's unknown.
     /// </summary>
-    public static string? FindInstallCommand(SanabiSandboxProblem problem)
+    public static string? FindFixCommand(SanabiSandboxProblem problem)
     {
         const string osReleasePath = "/etc/os-release";
         try
         {
             // Fedora Silverblue and the like.
-            return File.Exists("/run/ostree-booted") ? null : FindInstallCommand(problem, File.ReadAllText(osReleasePath));
+            if (File.Exists("/run/ostree-booted"))
+                return null;
+
+            // It's something else then.
+            if (problem == SanabiSandboxProblem.BlockedByAppArmor && Path.Exists(AppArmorRulesPath))
+                return null;
+
+            return FindFixCommand(problem, File.ReadAllText(osReleasePath));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -163,11 +182,14 @@ internal static class SanabiSandboxCheck
         }
     }
 
-    internal static string? FindInstallCommand(SanabiSandboxProblem problem, string osRelease)
+    internal static string? FindFixCommand(SanabiSandboxProblem problem, string osRelease)
     {
         var names = Read("ID").Concat(Read("ID_LIKE")).ToArray();
         if (names.Any(ImmutableSystems.Contains) || names.FirstOrDefault(InstallCommands.ContainsKey) is not { } system)
             return null;
+
+        if (problem == SanabiSandboxProblem.BlockedByAppArmor)
+            return names.Contains("ubuntu") ? AllowInAppArmorCommand : null;
 
         var (command, bubblewrap, cage) = InstallCommands[system];
         var package = problem switch

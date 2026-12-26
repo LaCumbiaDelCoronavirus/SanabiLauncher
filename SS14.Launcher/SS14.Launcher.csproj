@@ -102,5 +102,7 @@
   <ItemGroup>
     <ProjectReference Include="../Sanabi.Framework/Sanabi.Framework.csproj" />
     <ProjectReference Include="../SS14.Common/SS14.Common.csproj" />
+    <!-- Carried inside the launcher, not next to it. See SanabiSandboxHost. -->
+    <ProjectReference Include="../Sanabi.SandboxStart/Sanabi.SandboxStart.csproj" ReferenceOutputAssembly="false" OutputItemType="EmbeddedResource" LogicalName="start.dll" />
   </ItemGroup>
 </Project>

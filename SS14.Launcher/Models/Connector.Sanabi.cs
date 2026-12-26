@@ -72,7 +72,7 @@ public partial class Connector
     /// <summary>
     ///     The state of one attempt to run a client, which can span two processes if <c>open</c> fails.
     /// </summary>
-    private sealed partial class ClientSession : IDisposable
+    internal sealed partial class ClientSession : IDisposable
     {
         private readonly Stopwatch _runtime = Stopwatch.StartNew();
 
@@ -433,6 +433,9 @@ public partial class Connector
         {
             return FinishTestLaunch(SanabiTestLaunchVerdict.ProxyBlocked, checks, openWorks, openOutput, []);
         }
+
+        // Not every run writes one, and an old one would be misleading.
+        File.Delete(HostTracePath);
 
         var runs = new List<SanabiTestLaunchRun>();
 

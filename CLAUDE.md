@@ -146,27 +146,40 @@ With `SanabiCVars.SandboxGame` on (off by default), the game runs in a bubblewra
 found ways out of the engine's own one. What it protects is the user's computer: files, other programs, local network. The
 code is in `SS14.Launcher/Models/SanabiSandbox/`, launcher process only.
 - **Fail closed**: whatever can't be set up throws `SanabiSandboxException` and the game doesn't start. Never fall back to
-  starting it without the sandbox. The settings show the same checks (`SanabiSandboxCheck`) when the option is turned on. The
-  check nests two sandboxes like the game's, as Ubuntu's AppArmor rules for bubblewrap only allow the outer one.
+  starting it without the sandbox. The settings show the same checks (`SanabiSandboxCheck`) when the option is turned on, with
+  a command that fixes the problem where there is one.
 - **Everything is denied unless listed.** If the game needs another file, add that one in `SanabiGameSandbox.AddMounts`, not
-  its folder. Writable mounts are for data only: never something that is run or loaded without the sandbox, like mods.
-- **Processes**: launcher → `bwrap` (empty network) → the launcher's own executable as `SanabiSandboxHost` → `bwrap`
-  (everything else) → loader. The host forwards the game's loopback traffic over Unix sockets to `SanabiSandboxNetwork` in
+  its folder. Writable mounts are for data only: never something that is run or loaded without the sandbox, like mods. The game
+  can swap what is in there at any time, so never check a path in it and then use it, and never open one with
+  `UseShellExecute`: .NET runs the file if it's a program. Making symbolic links only
+  pretends to work there, as other programs would follow them.
+- **Processes**: launcher → its own executable as `SanabiSandboxHost` → `bwrap` → `Sanabi.SandboxStart`, which becomes the
+  loader. That program opens two sockets in the sandbox's empty network, passes them out to the host and replaces itself, so
+  nothing of the launcher runs next to the game. It's embedded in the launcher, and its files are deleted before the game
+  starts. Only ever one sandbox: Ubuntu's AppArmor rules don't let what bubblewrap starts create another.
+- **Nothing is inherited**: the host drops every open file it got from the launcher, which may have them from whatever started
+  it. The game would keep them, whatever the sandbox hides. Only `OpenInheritable` files are passed on, to bubblewrap.
+- **Network**: the host forwards the game's loopback traffic over Unix sockets to `SanabiSandboxNetwork` in
   the launcher, which only lets it reach the game server and the auth server, through the game proxy if there is one. A
-  server must not be able to name an address on the local network. No launcher means no network, so the game ends with it:
+  server must not be able to name an address on the local network, this computer's public ones included. No launcher means no network, so the game ends with it:
   closing the window only hides it while a sandboxed game runs (`MainWindow.Sanabi.cs`).
 - **Never X11 itself**: it lets every program type into the others and record the screen, and can't be made safe. On Wayland
   the game gets a security context (`SanabiWaylandContext`), as desktops let normal clients do the same things. On X11 it
   gets its own Wayland display, `cage` in a window (`SanabiNestedDisplay`). Cage doesn't know X11's keyboard layouts, so
   they are passed on.
 - **Sound goes through a filter** (`SanabiSandboxAudio`, in the host), as the sound server also lets clients record and load
-  modules. It passes on a list of commands and refuses the rest, except for the server info: it answers that itself, because
-  OpenAL crashes when refused. Without a sound server OpenAL gets its silent device, since the engine crashes without any.
+  modules. It passes on a list of commands and refuses the rest. It answers itself what the server and its devices are, because
+  OpenAL needs that but the real answers have names, serial numbers and Bluetooth addresses in them. For the same reason it
+  replaces all names in what the server says. Without a sound server OpenAL gets its silent device, since the engine crashes without any.
 - **Requests** (`SanabiSandboxRequests`): `xdg-open` and the launcher are scripts in the sandbox that write to a pipe. Links
-  and the game's own folder open only after the user agreed. Going to another server is done once the game closed. Treat
-  every line as an attacker's.
+  and the game's own folder open only after the user agreed. Going to another server is done once the game closed, unless
+  the account was changed since. Treat every line as an attacker's.
+- **Can still leak**: the content database shows what servers the user played on, and a name that a proxy on the local
+  network looks up could lead there, and a server could name the router's public address. All are written down where they happen.
 
-`SanabiGameSandboxTest` tries to get out with shell scripts, `SanabiSandboxFilterTest` covers sound and requests. The engine
+`SanabiGameSandboxTest` tries to get out with shell scripts, `SanabiSandboxFilterTest` covers sound and requests,
+`SanabiSandboxSeccompTest` the system calls. CI runs them on
+Ubuntu, set up like a user would, and in containers of other distributions. Don't loosen anything there to make them pass. The engine
 isn't in there, so after changing what the game can see or ask for, also start a real server's content in the sandbox.
 
 ### Footprint

@@ -6,9 +6,11 @@ using System.Threading;
 using System.Threading.Tasks;
 using Sanabi.Framework.Data;
 using Sanabi.Framework.Game.Managers;
+using Sanabi.Framework.Game.Patches;
 using Sanabi.Framework.Proxy;
 using Serilog;
 using Splat;
+using SS14.Launcher.Models.Logins;
 using SS14.Launcher.Models.SanabiSandbox;
 using SS14.Launcher.Utility;
 
@@ -21,7 +23,7 @@ public partial class Connector
     public static bool IsSandboxedGameRunning => Volatile.Read(ref _sandboxedGames) > 0;
 
     /// <summary>
-    ///     The last sandboxed game is gone. The argument is whether the launcher still has something to show or do for it.
+    ///     The last sandboxed game is gone, or one that the launcher has something to show for. The argument is whether the launcher still has something to show or do for it.
     ///         Raised on any thread, like <see cref="SandboxOpenRequested"/>.
     /// </summary>
     internal static event Action<bool>? SandboxedGameEnded;
@@ -48,10 +50,12 @@ public partial class Connector
                 return;
 
             _disposed = true;
-            if (Interlocked.Decrement(ref _sandboxedGames) == 0)
+            if (Interlocked.Decrement(ref _sandboxedGames) == 0 || LauncherNeeded)
                 SandboxedGameEnded?.Invoke(LauncherNeeded);
         }
     }
+
+    private const int FirstUnreservedPort = 1024;
 
     // What the game asked for right before it closed may not have been read yet.
     private static readonly TimeSpan RedialGrace = TimeSpan.FromMilliseconds(300);
@@ -60,12 +64,20 @@ public partial class Connector
     ///     Goes to the server that the game asked for before it closed. A game without sandbox starts the launcher for that,
     ///         with the same commands.
     /// </summary>
+    /// <param name="account">The account that the game was started with.</param>
     /// <returns>Whether it did ask for one.</returns>
-    internal static async Task<bool> RedialFromSandboxAsync(SanabiGameSandbox sandbox)
+    internal static async Task<bool> RedialFromSandboxAsync(SanabiGameSandbox sandbox, LoginManager loginManager, Guid? account)
     {
         await Task.Delay(RedialGrace);
         if (sandbox.Requests.Redial is not { } redial)
             return false;
+
+        // It could have been waiting for that, to see which accounts belong together.
+        if (loginManager.ActiveAccount?.UserId != account)
+        {
+            Log.Warning("The sandboxed game wants to go to another server, but the account was changed since");
+            return false;
+        }
 
         Log.Information("The sandboxed game goes to another server");
         var commands = Locator.Current.GetRequiredService<LauncherCommands>();
@@ -75,8 +87,16 @@ public partial class Connector
         return true;
     }
 
-    private sealed partial class ClientSession
+    /// <summary>
+    ///     Decided once per launch: the setting can change while it's being prepared.
+    /// </summary>
+    private bool ShouldSandbox(ClientSession session)
+        // On other systems the setting isn't shown, but could have been copied from one with Linux.
+        => session.IsSandboxed ??= OperatingSystem.IsLinux() && _cfg.GetCVar(SanabiCVars.SandboxGame);
+
+    internal sealed partial class ClientSession
     {
+        public bool? IsSandboxed { get; set; }
         public SanabiGameSandbox? Sandbox { get; set; }
         public SandboxedGame? SandboxedGame { get; set; }
         public string? SandboxServerHost { get; private set; }
@@ -91,10 +111,19 @@ public partial class Connector
         /// <param name="userAddress">The address that the user connected to.</param>
         /// <param name="relay">What the game's UDP goes through, if there's a proxy.</param>
         /// <returns>The address to give to the game.</returns>
-        public Uri RouteThroughSandbox(Uri serverAddress, Uri? userAddress, SanabiSocks5UdpRelay? relay)
+        public async Task<Uri> RouteThroughSandboxAsync(
+            Uri serverAddress,
+            Uri? userAddress,
+            SanabiSocks5UdpRelay? relay,
+            CancellationToken cancel = default)
         {
-            // Only the user may choose something on their own network, not the server they connected to.
-            var allowPrivate = userAddress != null && SanabiSandboxNetwork.IsLocalName(userAddress.IdnHost);
+            // Only the user may choose something on their own network, not the server they connected to. Not even if that
+            // one is there too.
+            var userAllowsPrivate = userAddress != null && SanabiSandboxNetwork.IsLocalName(userAddress.IdnHost);
+            var allowPrivate = userAllowsPrivate &&
+                               (string.Equals(serverAddress.IdnHost, userAddress!.IdnHost, StringComparison.OrdinalIgnoreCase) ||
+                                // Names aren't looked up here if there's a proxy.
+                                (relay == null && await SanabiSandboxNetwork.IsSameComputerAsync(serverAddress.IdnHost, userAddress.IdnHost, cancel)));
             SandboxServerHost = userAddress?.IdnHost;
             var port = serverAddress.Port > 0 ? serverAddress.Port : Global.DefaultServerPort;
 
@@ -105,11 +134,12 @@ public partial class Connector
             // Servers can have large files sent over a WebSocket, on any port.
             SandboxTcpHosts.Add(new SanabiSandboxDestination(serverAddress.IdnHost, Port: null, allowPrivate));
             if (userAddress != null)
-                SandboxTcpHosts.Add(new SanabiSandboxDestination(userAddress.IdnHost, Port: null, allowPrivate));
+                SandboxTcpHosts.Add(new SanabiSandboxDestination(userAddress.IdnHost, Port: null, userAllowsPrivate));
 
             // Footprint: the game gets a loopback address here, as with a proxy profile. Vanilla gives it the real one.
-            SandboxUdpPort = port;
-            return new UriBuilder("udp", "127.0.0.1", port).Uri;
+            // The game can't open the ports that are reserved for the system, so those get another one.
+            SandboxUdpPort = port >= FirstUnreservedPort ? port : Global.DefaultServerPort;
+            return new UriBuilder("udp", "127.0.0.1", SandboxUdpPort.Value).Uri;
         }
     }
 
@@ -128,13 +158,17 @@ public partial class Connector
             tcpHosts.Add(new SanabiSandboxDestination(authUri.IdnHost, authUri.Port, AllowPrivate: true));
         }
 
+        var config = new SanabiConfig().Configure(_cfg);
+        var spoofsHardwareId = (config.PatchRunLevel & PatchRunLevel.Engine) != 0 && config.RunHwidPatch;
+
         session.Sandbox = await SanabiGameSandbox.EnterAsync(
             startInfo,
             new SanabiSandboxRoutes(session.SandboxGameServer, tcpHosts, gameProxy),
             [IpcManager.ConfigPipeName, session.Lifeline.PipeName, session.CrashPipeName],
             session.SandboxUdpPort,
             session.SandboxServerHost,
-            withMods: _cfg.GetCVar(SanabiCVars.LoadExternalMods));
+            withMods: _cfg.GetCVar(SanabiCVars.LoadExternalMods),
+            withHardwareId: _cfg.GetCVar(SanabiCVars.AllowHwid) && !spoofsHardwareId);
 
         session.Sandbox.Requests.OpenRequested += request => SandboxOpenRequested?.Invoke(request);
         session.SandboxedGame = new SandboxedGame();

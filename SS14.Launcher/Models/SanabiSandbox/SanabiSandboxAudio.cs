@@ -35,10 +35,22 @@ internal static class SanabiSandboxAudio
     private const uint CommandReply = 2;
     private const uint CommandAuthenticate = 8;
     private const uint CommandGetServerInfo = 20;
+    private const uint CommandGetSinkInfo = 21;
+    private const uint CommandGetSinkInfoList = 22;
+    private const uint CommandSubscribe = 35;
     private const uint AccessDenied = 1;
 
     // The bits above say whether shared memory is supported. It would go around this, and needs file descriptors.
     private const uint ProtocolVersionMask = 0xFFFF;
+
+    // Of 2012. Some answers look different before it.
+    private const uint MinProtocolVersion = 21;
+
+    // What the game sees instead of any name of the user's devices. The server understands it.
+    private const string SinkName = "@DEFAULT_SINK@";
+
+    private static readonly byte[] SampleSpecification = [(byte)'a', 3, 2, .. BigEndian(48000)]; // 16 bit, stereo
+    private static readonly byte[] ChannelMap = [(byte)'m', 2, 1, 2]; // Left, right
 
     /// <summary>
     ///     From PulseAudio's native-common.h. The numbers are part of the protocol and never change.
@@ -49,12 +61,8 @@ internal static class SanabiSandboxAudio
         4, // DELETE_PLAYBACK_STREAM
         CommandAuthenticate,
         9, // SET_CLIENT_NAME
-        10, // LOOKUP_SINK
         12, // DRAIN_PLAYBACK_STREAM
         14, // GET_PLAYBACK_LATENCY
-        21, // GET_SINK_INFO
-        22, // GET_SINK_INFO_LIST
-        35, // SUBSCRIBE
         41, // CORK_PLAYBACK_STREAM
         42, // FLUSH_PLAYBACK_STREAM
         43, // TRIGGER_PLAYBACK_STREAM
@@ -169,14 +177,22 @@ internal static class SanabiSandboxAudio
 
             if (!AllowedCommands.Contains(command))
             {
-                var isServerInfo = command == CommandGetServerInfo;
-                if (!isServerInfo)
+                var answer = command switch
+                {
+                    CommandGetServerInfo => BuildServerInfo(tag),
+                    CommandGetSinkInfo or CommandGetSinkInfoList => BuildSinkInfo(tag),
+                    // Yes, but it never hears anything: other programs' sound is none of its business.
+                    CommandSubscribe => BuildCommand([CommandReply, tag]),
+                    _ => null,
+                };
+
+                if (answer == null)
                     await Console.Error.WriteLineAsync($"The sandbox refused sound command {command}.");
 
                 await gameWriting.WaitAsync(cancel);
                 try
                 {
-                    await game.WriteAsync(isServerInfo ? BuildServerInfo(tag) : BuildError(tag), cancel);
+                    await game.WriteAsync(answer ?? BuildError(tag), cancel);
                 }
                 finally
                 {
@@ -217,6 +233,11 @@ internal static class SanabiSandboxAudio
             {
                 RemoveSharedMemory(packet);
                 authenticated = true;
+            }
+            else
+            {
+                packet = RemoveNames(packet);
+                BinaryPrimitives.WriteUInt32BigEndian(header, (uint)packet.Length);
             }
 
             await gameWriting.WaitAsync(cancel);
@@ -266,6 +287,9 @@ internal static class SanabiSandboxAudio
     private static void RemoveSharedMemory(byte[] packet)
     {
         var version = ReadInteger(packet, 2) & ProtocolVersionMask;
+        if (version < MinProtocolVersion)
+            throw new InvalidDataException("the sound server or its library is too old.");
+
         BinaryPrimitives.WriteUInt32BigEndian(packet.AsSpan(2 * IntegerLength + 1), version);
     }
 
@@ -277,9 +301,6 @@ internal static class SanabiSandboxAudio
     /// </summary>
     internal static byte[] BuildServerInfo(uint tag)
     {
-        byte[] sampleSpecification = [(byte)'a', 3, 2, .. BigEndian(48000)]; // 16 bit, stereo
-        byte[] channelMap = [(byte)'m', 2, 1, 2]; // Left, right
-
         byte[] payload =
         [
             IntegerTag, .. BigEndian(CommandReply),
@@ -288,17 +309,111 @@ internal static class SanabiSandboxAudio
             .. Text("17.0"),
             .. Text("user"),
             .. Text("localhost"),
-            .. sampleSpecification,
-            .. Text("@DEFAULT_SINK@"), // The server understands this name.
+            .. SampleSpecification,
+            .. Text(SinkName),
             .. Text("@DEFAULT_SOURCE@"),
             IntegerTag, .. BigEndian(0),
-            .. channelMap,
+            .. ChannelMap,
         ];
 
-        return [.. BigEndian((uint)payload.Length), .. BigEndian(CommandChannel), .. new byte[HeaderLength - 8], .. payload];
-
-        static byte[] Text(string text) => [(byte)'t', .. Encoding.UTF8.GetBytes(text), 0];
+        return BuildPacket(payload);
     }
+
+    /// <summary>
+    ///     Answers what there is to play sound on, with just one thing. The real answer has serial numbers, Bluetooth
+    ///         addresses and names like "Anna's headphones" in it. OpenAL needs one, too.
+    /// </summary>
+    internal static byte[] BuildSinkInfo(uint tag)
+    {
+        const uint none = uint.MaxValue, fullVolume = 0x10000, steps = fullVolume + 1;
+        const byte pcm = 1;
+
+        return BuildPacket(
+        [
+            .. Integer(CommandReply),
+            .. Integer(tag),
+            .. Integer(0), // Index
+            .. Text(SinkName),
+            .. Text("Default"), // Description
+            .. SampleSpecification,
+            .. ChannelMap,
+            .. Integer(none), // Module
+            (byte)'v', 2, .. BigEndian(fullVolume), .. BigEndian(fullVolume),
+            (byte)'0', // Not muted
+            .. Integer(none), (byte)'N', // Recording of it
+            (byte)'U', .. new byte[8], // Latency
+            .. Text("sound"), // Driver
+            .. Integer(0), // Flags
+            (byte)'P', (byte)'N', // Properties
+            (byte)'U', .. new byte[8], // Configured latency
+            (byte)'V', .. BigEndian(fullVolume),
+            .. Integer(0), // Running
+            .. Integer(steps),
+            .. Integer(none), // Card
+            .. Integer(0), (byte)'N', // Ports
+            (byte)'B', 1, (byte)'f', (byte)'B', pcm, (byte)'P', (byte)'N', // Formats
+        ]);
+    }
+
+    /// <summary>
+    ///     Replaces the names in what the server says. It tells which device it plays on, for example, and the names of
+    ///         Bluetooth ones are their address.
+    /// </summary>
+    internal static byte[] RemoveNames(byte[] packet)
+    {
+        using var output = new MemoryStream(packet.Length);
+        var inProperties = false;
+        var position = 0;
+        while (position < packet.Length)
+        {
+            var start = position;
+            var type = (char)packet[position++];
+            position += type switch
+            {
+                't' => packet.AsSpan(position).IndexOf((byte)0) is >= 0 and var length ? length + 1 : packet.Length,
+                'N' or '0' or '1' or 'P' or 'f' => 0,
+                'B' => 1,
+                'L' or 'V' => 4,
+                'R' or 'r' or 'U' or 'T' => 8,
+                'a' => 6,
+                'm' => 1 + ReadCount(position),
+                'v' => 1 + 4 * ReadCount(position),
+                'x' => ReadLength(position),
+                _ => throw new InvalidDataException("the server sent something unknown."),
+            };
+
+            if (position > packet.Length)
+                throw new InvalidDataException("the server sent something malformed.");
+
+            // Properties are a list of a text and a value each, up to a missing text. They aren't about devices here.
+            if (type == 'P')
+                inProperties = true;
+            else if (type == 'N')
+                inProperties = false;
+
+            if (type == 't' && !inProperties)
+                output.Write(Text(SinkName));
+            else
+                output.Write(packet, start, position - start);
+        }
+
+        return output.ToArray();
+
+        int ReadCount(int at) => at < packet.Length ? packet[at] : packet.Length;
+
+        int ReadLength(int at)
+        {
+            var length = at + 4 <= packet.Length ? BinaryPrimitives.ReadUInt32BigEndian(packet.AsSpan(at)) : uint.MaxValue;
+            return length <= packet.Length ? 4 + (int)length : packet.Length;
+        }
+    }
+
+    private static byte[] BuildPacket(byte[] payload)
+        => [.. BigEndian((uint)payload.Length), .. BigEndian(CommandChannel), .. new byte[HeaderLength - 8], .. payload];
+
+    private static byte[] Text(string text) => [(byte)'t', .. Encoding.UTF8.GetBytes(text), 0];
+
+    private static byte[] Integer(uint value) => [IntegerTag, .. BigEndian(value)];
 
     private static byte[] BigEndian(uint value)
     {

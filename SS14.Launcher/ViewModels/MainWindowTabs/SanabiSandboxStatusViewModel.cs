@@ -47,19 +47,33 @@ public sealed class SanabiSandboxStatusViewModel : ViewModelBase
         if (problem != null)
             Log.Warning(problem, "The game can't be sandboxed here");
 
-        Show(problem, problem != null ? SanabiSandboxCheck.FindInstallCommand(problem.Problem) : null);
+        Show(problem, problem != null ? SanabiSandboxCheck.FindFixCommand(problem.Problem) : null);
     }
 
     internal void Show(SanabiSandboxException? problem, string? command)
     {
         Command = command;
-        Message = problem?.Problem switch
+        Message = problem != null ? Describe(problem, command) : null;
+    }
+
+    /// <summary>
+    ///     What's wrong, for the user.
+    /// </summary>
+    /// <param name="command">What to run in a terminal to fix it, or null. It goes below the text.</param>
+    internal static string Describe(SanabiSandboxException problem, out string? command)
+    {
+        command = SanabiSandboxCheck.FindFixCommand(problem.Problem);
+        return Describe(problem, command);
+    }
+
+    private static string Describe(SanabiSandboxException problem, string? command)
+    {
+        return problem.Problem switch
         {
-            null => null,
             SanabiSandboxProblem.BubblewrapMissing => Text(command != null ? "missing-command" : "missing"),
             SanabiSandboxProblem.BubblewrapOutdated => Text("outdated"),
             SanabiSandboxProblem.Blocked => Text("blocked") + "\n" + problem.Message,
-            SanabiSandboxProblem.BlockedByAppArmor => Text("apparmor"),
+            SanabiSandboxProblem.BlockedByAppArmor => Text(command != null ? "apparmor-command" : "apparmor"),
             SanabiSandboxProblem.CageMissing => Text(command != null ? "cage-command" : "cage"),
             _ => Text("other") + "\n" + problem.Message,
         };

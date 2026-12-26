@@ -43,6 +43,7 @@ internal sealed class SanabiSandboxRequests : IDisposable
     ///     After the user said no this often, nothing is asked anymore until the next launch.
     /// </summary>
     private const int MaxRefusals = 3;
+    private const int MaxLoggedIgnored = 50;
 
     // More than anybody clicks, but not enough to keep the computer busy.
     private static readonly TimeSpan RequestDelay = TimeSpan.FromMilliseconds(100);
@@ -53,6 +54,7 @@ internal sealed class SanabiSandboxRequests : IDisposable
     private readonly FileStream _pipe;
     private readonly CancellationTokenSource _cancelSource = new();
     private volatile int _refusals;
+    private int _ignored;
     private volatile bool _asking;
 
     /// <summary>
@@ -66,7 +68,7 @@ internal sealed class SanabiSandboxRequests : IDisposable
     public (Uri Address, string Reason)? Redial { get; private set; }
 
     /// <param name="directory">The sandbox's directory, for the pipe and scripts.</param>
-    /// <param name="userData">The only folder that may be opened, or folders in it.</param>
+    /// <param name="userData">The only folder that may be opened.</param>
     /// <param name="serverHost">The host that the user connected to.</param>
     public SanabiSandboxRequests(string directory, string userData, string? serverHost)
     {
@@ -85,7 +87,7 @@ internal sealed class SanabiSandboxRequests : IDisposable
         new Thread(Read) { IsBackground = true, Name = "Sandbox requests" }.Start();
     }
 
-    private const string MountedDirectory = "/run/launcher";
+    public const string MountedDirectory = "/run/launcher";
     private const string MountedPipePath = $"{MountedDirectory}/{PipeName}";
 
     /// <summary>Goes in front of the game's PATH, so that <c>xdg-open</c> is ours.</summary>
@@ -134,7 +136,7 @@ internal sealed class SanabiSandboxRequests : IDisposable
                     }
 
                     if (!tooLong && line.Length > 0)
-                        Handle(Encoding.UTF8.GetString(line.ToArray()));
+                        HandleSafely(Encoding.UTF8.GetString(line.ToArray()));
 
                     line.SetLength(0);
                     tooLong = false;
@@ -155,6 +157,19 @@ internal sealed class SanabiSandboxRequests : IDisposable
         }
     }
 
+    private void HandleSafely(string line)
+    {
+        try
+        {
+            Handle(line);
+        }
+        catch (Exception e)
+        {
+            // This isn't a thread that anything else watches, so the game could end the launcher with one bad line.
+            Log.Error(e, "Couldn't handle a request of the sandboxed game");
+        }
+    }
+
     private void Handle(string line)
     {
         if (ParseRedial(line, _serverHost) is { } redial)
@@ -165,7 +180,9 @@ internal sealed class SanabiSandboxRequests : IDisposable
 
         if (ParseOpen(line, _userData) is not { } request)
         {
-            Log.Warning("Ignored a request of the sandboxed game");
+            if (++_ignored <= MaxLoggedIgnored)
+                Log.Warning("Ignored a request of the sandboxed game");
+
             return;
         }
 
@@ -188,9 +205,8 @@ internal sealed class SanabiSandboxRequests : IDisposable
 
         try
         {
-            // The game can change its folder while the user decides.
-            if (!request.IsFolder || IsPlainFolder(request.Target, _userData))
-                Helpers.OpenUri(request.Target);
+            // Never with UseShellExecute: that runs the target itself if it's an executable file.
+            using var process = Process.Start(new ProcessStartInfo("xdg-open", [request.Target]));
         }
         catch (Exception e)
         {
@@ -204,32 +220,36 @@ internal sealed class SanabiSandboxRequests : IDisposable
             return null;
 
         if (Uri.TryCreate(target, UriKind.Absolute, out var link) && !link.IsFile)
-        {
-            // What comes before an @ is often there to look like the real host. Links into the local network could make
-            // the browser do something to a router or a program there.
-            var allowed = link.Scheme is "http" or "https"
-                          && link.UserInfo.Length == 0
-                          && !SanabiSandboxNetwork.IsLocalName(link.IdnHost);
+            return ParseLink(link);
 
-            return allowed ? new SanabiSandboxOpenRequest(link.AbsoluteUri, isFolder: false) : null;
-        }
-
-        // The engine opens "." in the folder it wants to show. Files are never opened: the game could have made one that
-        // runs something.
+        // The engine opens "." in the folder it wants to show. It always becomes the game's main folder, as that's the only
+        // one the game can't replace, for example with a program or a link to somewhere else.
         if (!Path.IsPathRooted(directory) || directory.Contains('\0') || target.Contains('\0'))
             return null;
 
         var path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(target, directory));
         var inside = path == userData || path.StartsWith(userData + "/", StringComparison.Ordinal);
-        return inside && IsPlainFolder(path, userData) ? new SanabiSandboxOpenRequest(path, isFolder: true) : null;
+        return inside ? new SanabiSandboxOpenRequest(userData, isFolder: true) : null;
     }
 
-    /// <summary>
-    ///     Whether it's a folder that really is in the game's one. The game could have made a link to somewhere else.
-    /// </summary>
-    private static bool IsPlainFolder(string path, string userData)
-        => Directory.Exists(path) &&
-           SanabiGameSandbox.ResolveLinks(path) == SanabiGameSandbox.ResolveLinks(userData) + path[userData.Length..];
+    private static SanabiSandboxOpenRequest? ParseLink(Uri link)
+    {
+        try
+        {
+            // What comes before an @ is often there to look like the real host. Links into the local network could make
+            // the browser do something to a router or a program there.
+            if (link.Scheme is not ("http" or "https") || link.UserInfo.Length != 0 || SanabiSandboxNetwork.IsLocalName(link.IdnHost))
+                return null;
+
+            // Without other alphabets in the host, as some of their letters look the same as Latin ones.
+            return new SanabiSandboxOpenRequest(new UriBuilder(link) { Host = link.IdnHost }.Uri.AbsoluteUri, isFolder: false);
+        }
+        catch (UriFormatException)
+        {
+            // Some hosts are only looked at closely now.
+            return null;
+        }
+    }
 
     internal static (Uri Address, string Reason)? ParseRedial(string line, string? serverHost)
     {

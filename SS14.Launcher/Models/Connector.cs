@@ -363,12 +363,14 @@ public partial class Connector : ReactiveObject
             connectAddress = new UriBuilder("udp", relay.LocalEndPoint.Address.ToString(), relay.LocalEndPoint.Port).Uri;
         }
 
+        var account = _loginManager.ActiveAccount?.UserId;
         using var session = new ClientSession();
-        if (serverAddress != null && _cfg.GetCVar(SanabiCVars.SandboxGame))
-            connectAddress = session.RouteThroughSandbox(serverAddress, parsedAddr, relay);
+        if (serverAddress != null && ShouldSandbox(session))
+            connectAddress = await session.RouteThroughSandboxAsync(serverAddress, parsedAddr, relay, cancel);
 
         var clientProc = await ConnectLaunchClient(launchInfo, info, buildInfo, connectAddress, parsedAddr, contentBundle, gameProxy, session);
         SanabiClientFailure? failure = null;
+        Task finalizing;
 
         try
         {
@@ -392,13 +394,18 @@ public partial class Connector : ReactiveObject
             // hits this path every time) - a plain `_ = FinalizeCrashReport(...)` would still run
             // that synchronous prefix inline before yielding.
             var engineVersion = launchInfo.ModuleInfo.SingleOrDefault(x => x.Module == "Robust").Version;
-            _ = Task.Run(() => FinalizeCrashReport(session, failure, engineVersion));
+            finalizing = Task.Run(() => FinalizeCrashReport(session, failure, engineVersion));
         }
 
         Status = ConnectionStatus.ClientExited;
 
         if (session.SandboxedGame is { } sandboxedGame)
-            sandboxedGame.LauncherNeeded = failure != null || await RedialFromSandboxAsync(session.Sandbox!);
+        {
+            // The game may also have reported a crash and then closed normally.
+            await finalizing;
+            sandboxedGame.LauncherNeeded = failure != null || CrashReport != null ||
+                                           await RedialFromSandboxAsync(session.Sandbox!, _loginManager, account);
+        }
     }
 
     /// <exception cref="ConnectException">The active proxy profile isn't working.</exception>
@@ -820,7 +827,7 @@ public partial class Connector : ReactiveObject
 
         Log.Debug("Launch command: {LaunchCommand}", commandBuilder.ToString());
 
-        if (_cfg.GetCVar(SanabiCVars.SandboxGame))
+        if (ShouldSandbox(session))
             gameProxy = await EnterSandboxAsync(startInfo, session, gameProxy);
 
         StartClientPipes(session, gameProxy, patchRunLevelOverride);

@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Text;
 using System.Threading;
@@ -48,6 +49,15 @@ internal sealed class SanabiSandboxNetwork : IDisposable
     private const int MaxTcpConnections = 32;
     private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(20);
 
+    // Nobody can own these on the internet.
+    private static readonly string[] LocalSuffixes = [".local", ".lan", ".localhost", ".home.arpa", ".internal"];
+
+    /// <summary>
+    ///     The game could fill the disk with failed connections otherwise.
+    /// </summary>
+    private const int MaxLoggedFailures = 50;
+    private int _failures;
+
     private readonly SanabiSandboxRoutes _routes;
     private readonly Socket _udpListener;
     private readonly Socket _tcpListener;
@@ -70,6 +80,15 @@ internal sealed class SanabiSandboxNetwork : IDisposable
     /// <exception cref="SanabiSandboxException">The game server can't be reached from the sandbox.</exception>
     public static async Task<SanabiSandboxNetwork> StartAsync(string directory, SanabiSandboxRoutes routes, CancellationToken cancel)
     {
+        // Whatever connects in the end, a proxy included, isn't asked to go there.
+        foreach (var host in routes.TcpHosts)
+        {
+            if (IPAddress.TryParse(host.Host.Trim('[', ']'), out var literal))
+                EnsureAllowed(host, literal);
+            else if (!host.AllowPrivate && IsLocalName(host.Host))
+                throw IsLocal(host, host.Host);
+        }
+
         Socket? server = null;
         if (routes.GameServer is { Port: { } port } destination)
         {
@@ -144,7 +163,8 @@ internal sealed class SanabiSandboxNetwork : IDisposable
                     catch (Exception e) when (e is OperationCanceledException or IOException or SocketException
                                                   or ObjectDisposedException or SanabiProxyException)
                     {
-                        Log.Debug(e, "Sandboxed game's TCP connection ended");
+                        if (ShouldLogFailure())
+                            Log.Debug(e, "Sandboxed game's TCP connection ended");
                     }
                     finally
                     {
@@ -196,7 +216,8 @@ internal sealed class SanabiSandboxNetwork : IDisposable
                 await game.ReadExactlyAsync(length, handshakeCancel.Token);
                 var name = new byte[length[0]];
                 await game.ReadExactlyAsync(name, handshakeCancel.Token);
-                host = Encoding.ASCII.GetString(name);
+                // It ends up in the log, where it must not look like another line.
+                host = string.Concat(Encoding.ASCII.GetString(name).Select(letter => char.IsControl(letter) ? '?' : letter));
                 break;
             default:
                 return;
@@ -209,7 +230,9 @@ internal sealed class SanabiSandboxNetwork : IDisposable
         var destination = _routes.TcpHosts.FirstOrDefault(d => d.Matches(host, port));
         if (head[1] != connect || destination == null)
         {
-            Log.Warning("Sandboxed game was refused a connection to {Host}:{Port}", host, port);
+            if (ShouldLogFailure())
+                Log.Warning("Sandboxed game was refused a connection to {Host}:{Port}", host, port);
+
             await ReplyAsync(notAllowed);
             return;
         }
@@ -222,7 +245,9 @@ internal sealed class SanabiSandboxNetwork : IDisposable
         catch (Exception e) when (e is SocketException or AggregateException or SanabiSandboxException or SanabiProxyException
                                       || (e is OperationCanceledException && !cancel.IsCancellationRequested))
         {
-            Log.Warning(e, "Couldn't connect the sandboxed game to {Host}:{Port}", host, port);
+            if (ShouldLogFailure())
+                Log.Warning(e, "Couldn't connect the sandboxed game to {Host}:{Port}", host, port);
+
             await ReplyAsync(e is SanabiSandboxException ? notAllowed : hostUnreachable);
             return;
         }
@@ -237,14 +262,22 @@ internal sealed class SanabiSandboxNetwork : IDisposable
             => game.WriteAsync(new byte[] { version, result, 0, SanabiProxyClient.AddressTypeIpv4, 0, 0, 0, 0, 0, 0 }, cancel);
     }
 
+    private bool ShouldLogFailure()
+    {
+        var count = Interlocked.Increment(ref _failures);
+        if (count == MaxLoggedFailures)
+            Log.Warning("Not logging the sandboxed game's failed connections anymore");
+
+        return count < MaxLoggedFailures;
+    }
+
     private async Task<Stream> ConnectAsync(SanabiSandboxDestination destination, int port, CancellationToken cancel)
     {
         if (_routes.Proxy is { } proxy)
         {
-            // The proxy looks the name up. No fallback to a direct connection.
-            if (IPAddress.TryParse(destination.Host.Trim('[', ']'), out var literal))
-                EnsureAllowed(destination, literal);
-
+            // The proxy looks the name up, as looking it up here would tell the network about it. So if the proxy itself is
+            // on this computer or the local network, connects from there and allows that, a name could lead there too.
+            // No fallback to a direct connection.
             return await SanabiProxyClient.Socks5ConnectAsync(proxy, destination.Host.Trim('[', ']'), port, cancel);
         }
 
@@ -278,13 +311,55 @@ internal sealed class SanabiSandboxNetwork : IDisposable
         return addresses;
     }
 
-    private static void EnsureAllowed(SanabiSandboxDestination destination, IPAddress address)
+    /// <exception cref="SanabiSandboxException">It isn't.</exception>
+    internal static void EnsureAllowed(SanabiSandboxDestination destination, IPAddress address)
     {
-        if (!destination.AllowPrivate && !IsPublic(address))
+        if (!destination.AllowPrivate && (!IsPublic(address) || IsOwn(address, GetOwnAddresses())))
+            throw IsLocal(destination, address.ToString());
+    }
+
+    /// <summary>
+    ///     Whether two names are for the same computer. Looks them up, so only use this for ones on the local network.
+    /// </summary>
+    public static async Task<bool> IsSameComputerAsync(string first, string second, CancellationToken cancel)
+    {
+        try
         {
-            throw new SanabiSandboxException(
-                $"{destination.Host} is {address}, which is on this computer or the local network. The sandboxed game may only go there if you connected to a local address yourself.");
+            var firstAddresses = await Dns.GetHostAddressesAsync(first.Trim('[', ']'), cancel);
+            var secondAddresses = await Dns.GetHostAddressesAsync(second.Trim('[', ']'), cancel);
+            return firstAddresses.Intersect(secondAddresses).Any() ||
+                   (firstAddresses.All(IPAddress.IsLoopback) && secondAddresses.All(IPAddress.IsLoopback));
         }
+        catch (SocketException)
+        {
+            return false;
+        }
+    }
+
+    private static SanabiSandboxException IsLocal(SanabiSandboxDestination destination, string address)
+        => new($"{destination.Host} is {address}, which is on this computer or the local network. The sandboxed game may only go there if you connect to that address yourself.");
+
+    private static IEnumerable<IPAddress> GetOwnAddresses()
+        => NetworkInterface.GetAllNetworkInterfaces()
+            .SelectMany(networkInterface => networkInterface.GetIPProperties().UnicastAddresses)
+            .Select(information => information.Address);
+
+    /// <summary>
+    ///     Whether a public address is this computer's, or that of a neighbour. The server knows where the user connects
+    ///         from, so it could name that. This doesn't know the router's own IPv4 address: a server that names it can
+    ///         reach what the router offers there to its own network, which with some routers is their settings page.
+    /// </summary>
+    internal static bool IsOwn(IPAddress address, IEnumerable<IPAddress> ownAddresses)
+    {
+        const int ipv6NetworkLength = 8; // In bytes. Local networks have at least that many addresses to themselves.
+
+        if (address.IsIPv4MappedToIPv6)
+            address = address.MapToIPv4();
+
+        var bytes = address.GetAddressBytes();
+        var compared = address.AddressFamily == AddressFamily.InterNetworkV6 ? ipv6NetworkLength : bytes.Length;
+        return ownAddresses.Any(own => own.AddressFamily == address.AddressFamily &&
+                                       own.GetAddressBytes().AsSpan(0, compared).SequenceEqual(bytes.AsSpan(0, compared)));
     }
 
     /// <summary>
@@ -292,13 +367,12 @@ internal sealed class SanabiSandboxNetwork : IDisposable
     /// </summary>
     public static bool IsLocalName(string host)
     {
-        host = host.Trim('[', ']');
+        // A dot at the end changes nothing.
+        host = host.Trim('[', ']').TrimEnd('.');
         if (IPAddress.TryParse(host, out var address))
             return !IsPublic(address);
 
-        return !host.Contains('.') || host.EndsWith(".local", StringComparison.OrdinalIgnoreCase)
-                                   || host.EndsWith(".lan", StringComparison.OrdinalIgnoreCase)
-                                   || host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase);
+        return !host.Contains('.') || LocalSuffixes.Any(suffix => host.EndsWith(suffix, StringComparison.OrdinalIgnoreCase));
     }
 
     internal static bool IsPublic(IPAddress address)
