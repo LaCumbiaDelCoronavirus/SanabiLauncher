@@ -9,7 +9,8 @@ namespace SS14.Launcher.Models.SanabiSandbox;
 /// <summary>
 ///     Builds the system call filter for the sandboxed game, as a classic BPF program for <c>bwrap --seccomp</c>. Like
 ///         Flatpak's, it's a list of what is denied: kernel features no game needs, and which are where most ways of
-///         breaking out through a kernel bug start.
+///         breaking out through a kernel bug start. Making symbolic links is denied too: in the game's folder, one could
+///         make a program outside of the sandbox write somewhere else later.
 /// </summary>
 internal static class SanabiSandboxSeccomp
 {
@@ -22,6 +23,7 @@ internal static class SanabiSandboxSeccomp
     private const uint OffsetNumber = 0;
     private const uint OffsetArchitecture = 4;
     private const uint OffsetFirstArgument = 16; // The low half: both architectures are little-endian.
+    private const uint OffsetThirdArgument = 32;
 
     private const uint Allow = 0x7FFF0000;
     private const uint KillProcess = 0x80000000;
@@ -34,13 +36,19 @@ internal static class SanabiSandboxSeccomp
     // System calls with an x32 number are the same calls under other numbers, so they'd pass the list.
     private const uint X32Bit = 0x40000000;
 
-    // Unix, IPv4, IPv6, and netlink, which .NET lists network interfaces with.
-    private static readonly uint[] AllowedSocketFamilies = [1, 2, 10, 16];
+    // Unix, IPv4 and IPv6.
+    private static readonly uint[] AllowedSocketFamilies = [1, 2, 10];
+
+    // .NET lists network interfaces with the first protocol, and SDL waits for new controllers with the other. The rest
+    // is for things like firewalls.
+    private const uint NetlinkFamily = 16;
+    private static readonly uint[] AllowedNetlinkProtocols = [0, 15];
 
     private sealed record Numbers(uint Architecture, uint Socket, uint[] Denied);
 
     private static readonly Numbers X64 = new(0xC000003E, 41,
     [
+        88, // symlink
         101, // ptrace
         103, // syslog
         134, // uselib
@@ -59,6 +67,7 @@ internal static class SanabiSandboxSeccomp
         248, // add_key
         249, // request_key
         250, // keyctl
+        266, // symlinkat
         272, // unshare
         298, // perf_event_open
         303, // name_to_handle_at
@@ -74,6 +83,7 @@ internal static class SanabiSandboxSeccomp
 
     private static readonly Numbers Arm64 = new(0xC00000B7, 198,
     [
+        36, // symlinkat
         39, // umount2
         40, // mount
         41, // pivot_root
@@ -146,10 +156,14 @@ internal static class SanabiSandboxSeccomp
         program.Add((LoadWord, 0, 0, OffsetFirstArgument));
 
         foreach (var family in AllowedSocketFamilies)
-        {
-            program.Add((JumpIfEqual, 0, 1, family));
-            program.Add((Return, 0, 0, Allow));
-        }
+            AllowValue(family);
+
+        program.Add((JumpIfEqual, 1, 0, NetlinkFamily));
+        program.Add((Return, 0, 0, Error | AddressFamilyNotSupported));
+        program.Add((LoadWord, 0, 0, OffsetThirdArgument));
+
+        foreach (var protocol in AllowedNetlinkProtocols)
+            AllowValue(protocol);
 
         program.Add((Return, 0, 0, Error | AddressFamilyNotSupported));
 
@@ -165,6 +179,12 @@ internal static class SanabiSandboxSeccomp
         }
 
         return output.ToArray();
+
+        void AllowValue(uint value)
+        {
+            program.Add((JumpIfEqual, 0, 1, value));
+            program.Add((Return, 0, 0, Allow));
+        }
 
         void Deny(uint number, uint error)
         {

@@ -34,22 +34,30 @@ public sealed class SanabiSandboxFilterTest
         await connection.Game.WriteAsync(SanabiSandboxAudio.BuildCommand(command, Tag));
 
         // An allowed one after it shows that nothing of the first got through.
-        var allowed = SanabiSandboxAudio.BuildCommand(22, Tag + 1);
+        var allowed = SanabiSandboxAudio.BuildCommand(12, Tag + 1);
         await connection.Game.WriteAsync(allowed);
 
         Assert.That(await ReadAsync(connection.Game, 35), Is.EqualTo(SanabiSandboxAudio.BuildError(Tag)));
         Assert.That(await ReadAsync(connection.Server, allowed.Length), Is.EqualTo(allowed));
     }
 
-    [Test]
-    public async Task AnswersServerInfoWithoutAskingTheServer()
+    [TestCase(20u, Description = "Server info")]
+    [TestCase(21u, Description = "One device")]
+    [TestCase(22u, Description = "All devices")]
+    [TestCase(35u, Description = "News about other programs' sound")]
+    public async Task AnswersWithoutAskingTheServer(uint command)
     {
         await using var connection = await FilteredConnection.OpenAsync();
-        await connection.Game.WriteAsync(SanabiSandboxAudio.BuildCommand(20, Tag));
-        var allowed = SanabiSandboxAudio.BuildCommand(22, Tag + 1);
+        await connection.Game.WriteAsync(SanabiSandboxAudio.BuildCommand(command, Tag));
+        var allowed = SanabiSandboxAudio.BuildCommand(12, Tag + 1);
         await connection.Game.WriteAsync(allowed);
 
-        var expected = SanabiSandboxAudio.BuildServerInfo(Tag);
+        var expected = command switch
+        {
+            20 => SanabiSandboxAudio.BuildServerInfo(Tag),
+            35 => SanabiSandboxAudio.BuildCommand(2, Tag),
+            _ => SanabiSandboxAudio.BuildSinkInfo(Tag),
+        };
         Assert.That(await ReadAsync(connection.Game, expected.Length), Is.EqualTo(expected));
         Assert.That(await ReadAsync(connection.Server, allowed.Length), Is.EqualTo(allowed));
     }
@@ -79,6 +87,44 @@ public sealed class SanabiSandboxFilterTest
         Assert.That(await ReadAsync(connection.Game, 35), Is.EqualTo(SanabiSandboxAudio.BuildCommand(2, Tag, 0x23)));
     }
 
+    [Test]
+    public async Task HidesTheNamesOfDevices()
+    {
+        await using var connection = await FilteredConnection.OpenAsync();
+        await connection.Server.WriteAsync(SanabiSandboxAudio.BuildCommand(2, Tag, 0x23));
+        await ReadAsync(connection.Game, 35);
+
+        // Part of the answer to playing something: numbers, format, channels, device, a yes, and a format with properties.
+        byte[] before = [.. SanabiSandboxAudio.BuildCommand(2, Tag, 5)[20..], (byte)'a', 3, 2, 0, 0, 0xBB, 0x80, (byte)'m', 2, 1, 2];
+        byte[] after = [(byte)'1', .. "fB\u0001Ptformat.rate\0L\0\0\0\u0002x\0\0\0\u000248N"u8];
+        byte[] real = [.. before, .. "tbluez_output.A8_E6_E8_1F_FE_1A\0"u8, .. after];
+        byte[] expected = [.. before, .. "t@DEFAULT_SINK@\0"u8, .. after];
+
+        await connection.Server.WriteAsync(Packet(real));
+        Assert.That(await ReadAsync(connection.Game, 20 + expected.Length), Is.EqualTo(Packet(expected)));
+
+        static byte[] Packet(byte[] content)
+        {
+            var packet = new byte[20 + content.Length];
+            BinaryPrimitives.WriteInt32BigEndian(packet, content.Length);
+            BinaryPrimitives.WriteUInt32BigEndian(packet.AsSpan(4), uint.MaxValue);
+            content.CopyTo(packet, 20);
+            return packet;
+        }
+    }
+
+    [TestCase("t")]
+    [TestCase("tname")]
+    [TestCase("L\0\0")]
+    [TestCase("m")]
+    [TestCase("m\u0009\u0001")]
+    [TestCase("v\u007f")]
+    [TestCase("x\u007f\u007f\u007f\u007f")]
+    [TestCase("x\0\0\0\u0009a")]
+    [TestCase("?")]
+    public void ClosesTheConnectionOnMalformedAnswers(string content)
+        => Assert.Throws<InvalidDataException>(() => SanabiSandboxAudio.RemoveNames(Encoding.ASCII.GetBytes(content)));
+
     [TestCase(0x80000000u)]
     [TestCase(0x40000000u)]
     [TestCase(0x20000000u)]
@@ -97,6 +143,12 @@ public sealed class SanabiSandboxFilterTest
     [TestCase("http://192.168.1.1/reboot", null)]
     [TestCase("http://localhost:8080/", null)]
     [TestCase("http://router/", null)]
+    [TestCase("http://router.lan./", null)]
+    [TestCase("http://127.0.0.1./", null)]
+    [TestCase("https://example.com:8443/a?b=%20c#d", "https://example.com:8443/a?b=%20c#d")]
+    [TestCase("https://[2606:4700::1111]/", "https://[2606:4700::1111]/")]
+    [TestCase("https://\u0430pple.com/", "https://xn--pple-43d.com/")]
+    [TestCase("https://example.com/\u202Egnp.exe", "https://example.com/%E2%80%AEgnp.exe")]
     [TestCase("file:///etc/passwd", null)]
     [TestCase("steam://run/1", null)]
     [TestCase("javascript:alert(1)", null)]
@@ -104,44 +156,26 @@ public sealed class SanabiSandboxFilterTest
     public void Links(string link, string? expected)
         => Assert.That(SanabiSandboxRequests.ParseOpen($"open\t/tmp\t{link}", "/home/user/data")?.Target, Is.EqualTo(expected));
 
-    [Test]
-    public void OnlyItsOwnFoldersAreOpened()
+    [TestCase("/home/user/data", ".", true)]
+    [TestCase("/home/user/data/replays", ".", true)]
+    [TestCase("/home/user/data", "replays/", true)]
+    [TestCase("/home/user/data", "program", true)]
+    [TestCase("/home/user/data", "..", false)]
+    [TestCase("/home/user/data", "../data-other", false)]
+    [TestCase("/home/user/data", "/etc", false)]
+    [TestCase("relative", ".", false)]
+    public void OnlyItsMainFolderIsOpened(string directory, string target, bool expected)
     {
-        var root = Directory.CreateTempSubdirectory("sandbox-folders").FullName;
-        try
-        {
-            var data = Path.Combine(root, "data");
-            Directory.CreateDirectory(Path.Combine(data, "replays"));
-            Directory.CreateDirectory(Path.Combine(root, "data-other"));
-            Directory.CreateDirectory(Path.Combine(root, "private", "inner"));
-            Directory.CreateSymbolicLink(Path.Combine(data, "link"), Path.Combine(root, "private"));
-            File.WriteAllText(Path.Combine(data, "run.desktop"), "");
-
-            Assert.Multiple(() =>
-            {
-                Assert.That(Open(data, "."), Is.EqualTo(data));
-                Assert.That(Open(data, "replays"), Is.EqualTo(Path.Combine(data, "replays")));
-                Assert.That(Open(data, ".."), Is.Null);
-                Assert.That(Open(data, "../data-other"), Is.Null);
-                Assert.That(Open(data, "link"), Is.Null);
-                Assert.That(Open(data, "link/inner"), Is.Null);
-                Assert.That(Open(data, "run.desktop"), Is.Null);
-                Assert.That(Open("relative", "."), Is.Null);
-            });
-
-            string? Open(string directory, string target)
-                => SanabiSandboxRequests.ParseOpen($"open\t{directory}\t{target}", data)?.Target;
-        }
-        finally
-        {
-            Directory.Delete(root, recursive: true);
-        }
+        // What is in there can become something else while the user decides.
+        var request = SanabiSandboxRequests.ParseOpen($"open\t{directory}\t{target}", "/home/user/data");
+        Assert.That(request?.Target, Is.EqualTo(expected ? "/home/user/data" : null));
     }
 
     [TestCase("ss14://server.example", null, true)]
     [TestCase("ss14s://server.example:1212", null, true)]
     [TestCase("https://server.example", null, false)]
     [TestCase("ss14://192.168.1.1", null, false)]
+    [TestCase("ss14://localhost.", null, false)]
     [TestCase("ss14://localhost", "server.example", false)]
     [TestCase("ss14://localhost", "localhost", true)]
     public void Redials(string address, string? currentHost, bool expected)

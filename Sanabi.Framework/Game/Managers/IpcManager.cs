@@ -2,6 +2,7 @@ using System.IO.Pipes;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
+using Sanabi.Framework.Misc;
 
 namespace Sanabi.Framework.Game.Managers;
 
@@ -22,6 +23,10 @@ public static class IpcManager
     ///         window: the launcher only gets told about the former.
     /// </summary>
     public const int ObjectPipeConnectTimeoutMs = 30_000;
+
+    // The game may be hacked and never stop sending. A crash report is far smaller than this.
+    private const int MaxStringLength = 1024 * 1024;
+    private const int MaxLifelineLineLength = 256;
 
     private const string LifelineExitPrefix = "exit:";
 
@@ -78,7 +83,7 @@ public static class IpcManager
         }
 
         var reader = new StreamReader(server);
-        var message = await reader.ReadToEndAsync(cancel);
+        var message = await SanabiLineReader.ReadToEndAsync(reader, MaxStringLength, cancel);
 
         server.Disconnect();
         return message;
@@ -130,7 +135,8 @@ public static class IpcManager
         await server.WaitForConnectionAsync(cancel);
         onConnected();
 
-        using var reader = new StreamReader(server);
+        using var stream = new StreamReader(server);
+        var reader = new SanabiLineReader(stream, MaxLifelineLineLength);
         int? exitCode = null;
 
         try

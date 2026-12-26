@@ -53,9 +53,23 @@ public sealed class SanabiSandboxStatusViewModel : ViewModelBase
     internal void Show(SanabiSandboxException? problem, string? command)
     {
         Command = command;
-        Message = problem?.Problem switch
+        Message = problem != null ? Describe(problem, command) : null;
+    }
+
+    /// <summary>
+    ///     What's wrong, for the user.
+    /// </summary>
+    /// <param name="command">What to run in a terminal to fix it, or null. It goes below the text.</param>
+    internal static string Describe(SanabiSandboxException problem, out string? command)
+    {
+        command = SanabiSandboxCheck.FindFixCommand(problem.Problem);
+        return Describe(problem, command);
+    }
+
+    private static string Describe(SanabiSandboxException problem, string? command)
+    {
+        return problem.Problem switch
         {
-            null => null,
             SanabiSandboxProblem.BubblewrapMissing => Text(command != null ? "missing-command" : "missing"),
             SanabiSandboxProblem.BubblewrapOutdated => Text("outdated"),
             SanabiSandboxProblem.Blocked => Text("blocked") + "\n" + problem.Message,

@@ -16,9 +16,11 @@ using Splat;
 using SS14.Launcher.Models;
 using SS14.Launcher.Models.Data;
 using SS14.Launcher.Models.Logins;
+using SS14.Launcher.Models.SanabiCrash;
 using SS14.Launcher.Models.SanabiSandbox;
 using SS14.Launcher.Tests;
 using SS14.Launcher.Utility;
+using SS14.Launcher.ViewModels;
 using SS14.Launcher.ViewModels.MainWindowTabs;
 using SS14.Launcher.Views;
 using SS14.Launcher.Views.MainWindowTabs;
@@ -57,6 +59,27 @@ public sealed class SanabiSandboxUiTest
     }
 
     /// <summary>
+    ///     What one game needs the launcher for doesn't wait for the others.
+    /// </summary>
+    [AvaloniaTest]
+    public void ShowsTheWindowWhileAnotherGameStillRuns()
+    {
+        var window = Start();
+        using var crashing = new Connector.SandboxedGame { LauncherNeeded = true };
+        using var other = new Connector.SandboxedGame();
+        window.Close();
+
+        crashing.Dispose();
+        Dispatcher.UIThread.RunJobs();
+        Assert.That(window.IsVisible, Is.True);
+
+        other.Dispose();
+        Dispatcher.UIThread.RunJobs();
+        Assert.That(window.IsVisible, Is.True);
+        window.Close();
+    }
+
+    /// <summary>
     ///     From what the game wrote to the pipe to the request to the new server. <c>SanabiGameSandboxTest</c> covers how it
     ///         gets there.
     /// </summary>
@@ -90,7 +113,11 @@ public sealed class SanabiSandboxUiTest
                 $"redial\tR{Hex("The server is full")}\tC{Hex("ss14://other.example.com:1213")}\n");
             Assert.That(handler.Requests.Any(IsToOtherServer), Is.False);
 
-            game.LauncherNeeded = await Connector.RedialFromSandboxAsync(sandbox);
+            // Not with another account than before.
+            var loginManager = Locator.Current.GetRequiredService<LoginManager>();
+            Assert.That(await Connector.RedialFromSandboxAsync(sandbox, loginManager, Guid.NewGuid()), Is.False);
+
+            game.LauncherNeeded = await Connector.RedialFromSandboxAsync(sandbox, loginManager, loginManager.ActiveAccount!.UserId);
             game.Dispose();
             await SanabiUiTestApp.WaitFor(() => handler.Requests.Any(IsToOtherServer));
 
@@ -147,7 +174,7 @@ public sealed class SanabiSandboxUiTest
         else
             dialog.FindControl<Button>(button)!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
-        Assert.That(await request.Answered, Is.EqualTo(expected));
+        Assert.That(await request.Answered.WaitAsync(TimeSpan.FromSeconds(5)), Is.EqualTo(expected));
         Assert.That(dialog.IsVisible, Is.False);
     }
 
@@ -225,6 +252,32 @@ public sealed class SanabiSandboxUiTest
             File.WriteAllText(path, $"#!/bin/sh\necho bubblewrap {version}\n");
             File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
+    }
+
+    [AvaloniaTest]
+    public void SaysWhyTheGameDidNotStart()
+    {
+        var (window, viewModel) = SanabiUiTestApp.Start(new SanabiRecordingHttpHandler(request => SanabiUiTestApp.Answer(request)));
+        var connector = new Connector();
+        var problem = new SanabiSandboxException("The details.") { Problem = SanabiSandboxProblem.Blocked };
+        Set(nameof(Connector.ClientFailure), new SanabiClientFailure(SanabiClientFailureKind.LaunchFailed, null, TimeSpan.Zero, problem));
+        Set(nameof(Connector.ClientExitedBadly), true);
+        Set(nameof(Connector.Status), Connector.ConnectionStatus.ClientExited);
+
+        var connecting = new ConnectingViewModel(connector, viewModel, null, ConnectingViewModel.ConnectionType.Server);
+        Dispatcher.UIThread.RunJobs();
+        Assert.That(connecting.StatusText, Does.Contain("create the sandbox").And.Contain("The details."));
+
+        // The report belongs to the window, which may be hidden for another game.
+        window.Hide();
+        ConnectingViewModel.ShowOwned(new CrashReportDialog(), window);
+        Assert.That(window.IsVisible, Is.True);
+        Assert.That(window.OwnedWindows, Has.Exactly(1).TypeOf<CrashReportDialog>());
+        window.OwnedWindows.Single().Close();
+        window.Close();
+
+        void Set(string property, object value)
+            => typeof(Connector).GetProperty(property)!.SetValue(connector, value);
     }
 
     private static MainWindow Start()

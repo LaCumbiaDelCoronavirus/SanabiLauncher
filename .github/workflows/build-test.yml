@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [ master ]
 
+permissions:
+  contents: read
+
 jobs:
   build:
     strategy:
@@ -101,4 +104,4 @@ jobs:
         install -d -m 700 -o player /run/user-player
         chown -R player .
         su player -c "export PATH='$PATH' DOTNET_ROOT='$DOTNET_ROOT' CI=true XDG_RUNTIME_DIR=/run/user-player && bwrap --version &&
-          dotnet test SS14.Launcher.Tests/SS14.Launcher.Tests.csproj -v n --filter 'FullyQualifiedName~SanabiGameSandboxTest|FullyQualifiedName~SanabiSandbox'"
+          dotnet test SS14.Launcher.Tests/SS14.Launcher.Tests.csproj -v n --filter 'FullyQualifiedName~SanabiGameSandboxTest|FullyQualifiedName~SanabiSandbox' -- RunConfiguration.TreatNoTestsAsError=true"

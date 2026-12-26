@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using Sanabi.Framework.Misc;
 using Serilog;
 
 namespace SS14.Launcher.Models.SanabiCrash;
@@ -16,6 +17,7 @@ public sealed class SanabiClientOutputCapture
 {
     public const long MaxFileBytes = 50L * 1024 * 1024;
     public const int DefaultTailLines = 200;
+    public const int MaxLineLength = 16 * 1024;
 
     private readonly object _lock = new();
     private readonly Queue<string> _tail = new();
@@ -87,8 +89,9 @@ public sealed class SanabiClientOutputCapture
         await Task.WhenAny(Completion, Task.Delay(TimeSpan.FromSeconds(1)));
     }
 
-    private async Task PumpAsync(TextReader reader, string? path, string tailPrefix)
+    private async Task PumpAsync(TextReader stream, string? path, string tailPrefix)
     {
+        var reader = new SanabiLineReader(stream, MaxLineLength);
         var writer = OpenWriter(path);
         var written = 0L;
 

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using ReactiveUI;
 using Sanabi.Framework.Data;
@@ -7,7 +8,9 @@ using Splat;
 using SS14.Launcher.Models;
 using SS14.Launcher.Models.Data;
 using SS14.Launcher.Models.SanabiCrash;
+using SS14.Launcher.Models.SanabiSandbox;
 using SS14.Launcher.Utility;
+using SS14.Launcher.ViewModels.MainWindowTabs;
 using SS14.Launcher.Views;
 
 namespace SS14.Launcher.ViewModels;
@@ -73,6 +76,10 @@ public partial class ConnectingViewModel
         if (_connector.ClientFailure is not { } failure)
             return _loc.GetString("connecting-status-client-crashed");
 
+        // Otherwise it would only say that something is missing in the crash report.
+        if (failure.Exception is SanabiSandboxException problem)
+            return SanabiSandboxStatusViewModel.Describe(problem, out var command) + (command != null ? "\n" + command : "");
+
         var reason = failure.ExitCode is { } exitCode
             ? SanabiCrashReportBuilder.DescribeExitCode(exitCode)
             : _loc.GetString("connecting-status-client-reason-unknown");
@@ -102,9 +109,18 @@ public partial class ConnectingViewModel
         _crashDialog.Closed += (_, _) => _crashDialog = null;
 
         if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime { MainWindow: { } mainWindow })
-            _crashDialog.Show(mainWindow);
+            ShowOwned(_crashDialog, mainWindow);
         else
             _crashDialog.Show();
+    }
+
+    internal static void ShowOwned(Window dialog, Window mainWindow)
+    {
+        // It's hidden if it was closed during a sandboxed game, and couldn't own another window then.
+        if (!mainWindow.IsVisible)
+            mainWindow.Show();
+
+        dialog.Show(mainWindow);
     }
 
     // Binding; do not rename/remove/change signature
