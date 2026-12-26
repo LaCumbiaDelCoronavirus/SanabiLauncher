@@ -80,6 +80,9 @@ jobs:
     container:
       image: ${{ matrix.image }}
       options: --privileged
+      env:
+        # Not every image has one, and then adding .NET to it would leave nothing else.
+        PATH: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
     steps:
     - name: Install dependencies
