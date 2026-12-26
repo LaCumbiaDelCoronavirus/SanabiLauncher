@@ -17,6 +17,16 @@ internal static class SanabiSandboxCheck
     // --disable-userns was added in it.
     private static readonly Version MinimumBubblewrapVersion = new(0, 8, 0);
 
+    /// <summary>
+    ///     What cuts the game off from the rest of the system, apart from which files it gets. Systems may refuse these.
+    /// </summary>
+    public static readonly string[] IsolationOptions =
+    [
+        "--unshare-user", "--unshare-net", "--unshare-ipc", "--unshare-pid", "--unshare-uts",
+        "--disable-userns",
+        "--cap-drop", "ALL",
+    ];
+
     private const string AppArmorRestrictionPath = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
 
     // By the ID in /etc/os-release, or what ID_LIKE says it's based on. Null for what it doesn't have.
@@ -100,14 +110,9 @@ internal static class SanabiSandboxCheck
             };
         }
 
-        // One in another, like for the game. AppArmor's usual rules for bubblewrap only allow the outer one.
         var (exitCode, error) = await RunAsync(
             path,
-            [
-                "--unshare-user", "--unshare-net", "--dev-bind", "/", "/", "--", path,
-                "--unshare-user", "--unshare-ipc", "--unshare-pid", "--unshare-uts", "--disable-userns", "--cap-drop", "ALL",
-                "--ro-bind", "/", "/", "--proc", "/proc", "--dev", "/dev", "--", "true",
-            ],
+            [.. IsolationOptions, "--ro-bind", "/", "/", "--proc", "/proc", "--dev", "/dev", "--", "true"],
             cancel);
         if (exitCode != 0)
         {

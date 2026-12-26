@@ -138,12 +138,12 @@ internal sealed class SanabiGameSandbox : IDisposable
             var plan = new SanabiSandboxPlan
             {
                 Bubblewrap = bubblewrap,
-                Arguments = sandbox.BuildArguments(startInfo, pipeNames, runtimeDirectory, withMods),
+                Options = sandbox.BuildOptions(startInfo, pipeNames, runtimeDirectory, withMods),
+                Command = [startInfo.FileName, .. startInfo.ArgumentList],
                 Environment = sandbox.BuildEnvironment(startInfo),
                 UdpPort = udpPort,
                 SocksPort = SocksPort,
                 SoundServer = sandbox._soundServer,
-                LauncherNetwork = SanabiSandboxHost.GetNetworkNamespace(),
             };
 
             await File.WriteAllBytesAsync(Path.Combine(directory, SanabiSandboxHost.SeccompFileName), filter, cancel);
@@ -152,7 +152,7 @@ internal sealed class SanabiGameSandbox : IDisposable
                 JsonSerializer.SerializeToUtf8Bytes(plan, SanabiSandboxJsonContext.Default.SanabiSandboxPlan),
                 cancel);
 
-            StartHostInstead(startInfo, bubblewrap, directory);
+            StartHostInstead(startInfo, directory);
             return sandbox;
         }
         catch (Exception e)
@@ -206,28 +206,23 @@ internal sealed class SanabiGameSandbox : IDisposable
         _content.ExecuteScalar<long>("SELECT COUNT(*) FROM sqlite_master");
     }
 
-    private List<string> BuildArguments(
+    private List<string> BuildOptions(
         ProcessStartInfo startInfo,
         IEnumerable<string> pipeNames,
         string runtimeDirectory,
         bool withMods)
     {
-        var arguments = new List<string>
-        {
-            // The network is already isolated: see SanabiSandboxHost.
-            "--unshare-user", "--unshare-ipc", "--unshare-pid", "--unshare-uts", "--unshare-cgroup-try",
-            "--disable-userns",
-            "--cap-drop", "ALL",
+        List<string> arguments =
+        [
+            // SanabiSandboxCheck tries these.
+            .. SanabiSandboxCheck.IsolationOptions,
+            "--unshare-cgroup-try",
             "--hostname", "localhost",
             "--new-session",
             "--die-with-parent",
-        };
+        ];
 
         AddMounts(arguments, startInfo, pipeNames, runtimeDirectory, withMods);
-
-        arguments.Add("--");
-        arguments.Add(startInfo.FileName);
-        arguments.AddRange(startInfo.ArgumentList);
         return arguments;
     }
 
@@ -312,9 +307,6 @@ internal sealed class SanabiGameSandbox : IDisposable
         }
 
         arguments.AddRange(Requests.GetMountArguments());
-
-        // The folders that were created to put all this in.
-        arguments.AddRange(["--remount-ro", "/"]);
         return;
 
         void ReadOnly(string path, bool optional = false)
@@ -410,21 +402,14 @@ internal sealed class SanabiGameSandbox : IDisposable
         return environment;
     }
 
-    private static void StartHostInstead(ProcessStartInfo startInfo, string bubblewrap, string directory)
+    private static void StartHostInstead(ProcessStartInfo startInfo, string directory)
     {
-        startInfo.FileName = bubblewrap;
+        startInfo.FileName = Path.Combine(SanabiSandboxHost.GetRuntimeRoot(), "dotnet");
         startInfo.WorkingDirectory = "/";
         startInfo.ArgumentList.Clear();
-        foreach (var argument in new[]
-                 {
-                     "--unshare-user", "--unshare-net", "--dev-bind", "/", "/", "--",
-                     Path.Combine(SanabiSandboxHost.GetRuntimeRoot(), "dotnet"),
-                     typeof(SanabiSandboxHost).Assembly.Location,
-                     SanabiSandboxHost.Argument, directory,
-                 })
-        {
-            startInfo.ArgumentList.Add(argument);
-        }
+        startInfo.ArgumentList.Add(typeof(SanabiSandboxHost).Assembly.Location);
+        startInfo.ArgumentList.Add(SanabiSandboxHost.Argument);
+        startInfo.ArgumentList.Add(directory);
 
         // Otherwise the game could read what is typed into the terminal that the launcher was started from.
         startInfo.RedirectStandardInput = true;

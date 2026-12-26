@@ -44,15 +44,16 @@ public sealed class SanabiSandboxCheckTest
         Assert.That(await SanabiSandboxCheck.FindBubblewrapAsync([_directory]), Is.EqualTo(Path.Combine(_directory, "bwrap")));
     }
 
-    [Test]
-    public void OnlyTheInnerSandboxIsBlocked()
+    [TestCase("--unshare-net")]
+    [TestCase("--disable-userns")]
+    public void BlockedByTheSystem(string option)
     {
-        // Like AppArmor's rules for bubblewrap: what it starts can't create another sandbox.
-        Install("bubblewrap 0.13.1", """
-            [ -n "$INSIDE" ] && { echo 'bwrap: Permission denied' >&2; exit 1; }
-            while [ "$1" != -- ]; do [ $# -gt 0 ] || exit 0; shift; done
-            shift
-            INSIDE=1 exec "$@"
+        // Trying it with fewer options than the game's sandbox has would miss this.
+        Install("bubblewrap 0.13.1", $$"""
+            for argument; do
+                [ "$argument" = {{option}} ] && { echo 'bwrap: Permission denied' >&2; exit 1; }
+            done
+            exit 0
             """);
 
         var problem = FindProblem();

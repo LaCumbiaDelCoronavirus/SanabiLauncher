@@ -2,8 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Sockets;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading;
@@ -18,8 +20,11 @@ internal sealed class SanabiSandboxPlan
 {
     public string Bubblewrap { get; set; } = "";
 
-    /// <summary>Everything after <c>bwrap</c>, except for <c>--seccomp</c>.</summary>
-    public List<string> Arguments { get; set; } = [];
+    /// <summary>Bubblewrap's options, except for <c>--seccomp</c>.</summary>
+    public List<string> Options { get; set; } = [];
+
+    /// <summary>The game and its arguments.</summary>
+    public List<string> Command { get; set; } = [];
 
     /// <summary>The complete environment of the game.</summary>
     public Dictionary<string, string> Environment { get; set; } = [];
@@ -29,25 +34,29 @@ internal sealed class SanabiSandboxPlan
 
     /// <summary>The socket of the sound server, or null for no sound.</summary>
     public string? SoundServer { get; set; }
-
-    /// <summary>The network that the game must not be in.</summary>
-    public string LauncherNetwork { get; set; } = "";
 }
 
 [JsonSerializable(typeof(SanabiSandboxPlan))]
 internal sealed partial class SanabiSandboxJsonContext : JsonSerializerContext;
 
 /// <summary>
-///     The process between the launcher and the sandboxed game. The launcher starts itself again as this, already inside
-///         an empty network namespace, in which this then starts the game. So the game sees the loopback interface that
-///         this listens on and no other, while this can still reach the launcher through Unix sockets in a directory the
-///         game doesn't see. The game can't see this process either.
+///     The process between the launcher and the sandboxed game, which is the launcher's own program again. It starts the
+///         sandbox, whose network is empty except for two sockets that <c>Sanabi.SandboxStart</c> opens in there and
+///         passes out to this. What arrives on them goes to the launcher, through Unix sockets in a directory the game
+///         doesn't see. The game can't see this process either.
 /// </summary>
 internal static class SanabiSandboxHost
 {
     public const string Argument = "--sanabi-sandbox-host";
     public const string PlanFileName = "plan.json";
     public const string SeccompFileName = "seccomp.bpf";
+    private const string OptionsFileName = "options";
+
+    // The game can see this name.
+    private const string StartDirectoryName = "start";
+    private const string MountedStartDirectory = $"{SanabiSandboxRequests.MountedDirectory}/{StartDirectoryName}";
+    private const string StartProgramName = "start.dll";
+    private const string StartSocketName = "start.sock";
 
     private const int FailureExitCode = 70;
 
@@ -77,17 +86,8 @@ internal static class SanabiSandboxHost
         var plan = JsonSerializer.Deserialize(File.ReadAllBytes(planPath), SanabiSandboxJsonContext.Default.SanabiSandboxPlan)!;
         File.Delete(planPath);
 
-        EnsureNetworkIsIsolated(plan.LauncherNetwork);
-
         using var cancel = new CancellationTokenSource();
         using var launcher = Connect(directory, SanabiSandboxNetwork.UdpSocketName);
-
-        var udpSocket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
-        udpSocket.Bind(new IPEndPoint(IPAddress.Loopback, plan.UdpPort ?? 0));
-
-        var socksListener = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-        socksListener.Bind(new IPEndPoint(IPAddress.Loopback, plan.SocksPort));
-        socksListener.Listen(16);
 
         if (plan.SoundServer is { } soundServer)
         {
@@ -98,19 +98,49 @@ internal static class SanabiSandboxHost
             _ = Task.Run(() => SanabiSandboxAudio.RunAsync(soundListener, soundServer, cancel.Token));
         }
 
-        var startInfo = new ProcessStartInfo(plan.Bubblewrap) { UseShellExecute = false, RedirectStandardInput = true };
-        startInfo.ArgumentList.Add("--seccomp");
-        startInfo.ArgumentList.Add(SanabiSandboxNative.OpenInheritable(Path.Combine(directory, SeccompFileName)).ToString());
-        foreach (var argument in plan.Arguments)
+        var startDirectory = Path.Combine(directory, StartDirectoryName);
+        using var startListener = PrepareStart(startDirectory);
+
+        // In a file, as the game can read bubblewrap's command line, but none of its business is where things really are.
+        var optionsPath = Path.Combine(directory, OptionsFileName);
+        List<string> options = [.. plan.Options, "--ro-bind", startDirectory, MountedStartDirectory, "--remount-ro", "/"];
+        File.WriteAllText(optionsPath, string.Concat(options.Select(option => option + '\0')));
+
+        var startInfo = new ProcessStartInfo(plan.Bubblewrap)
+        {
+            UseShellExecute = false,
+            RedirectStandardInput = true,
+            ArgumentList =
+            {
+                "--seccomp", SanabiSandboxNative.OpenInheritable(Path.Combine(directory, SeccompFileName)).ToString(),
+                "--args", SanabiSandboxNative.OpenInheritable(optionsPath).ToString(),
+                "--",
+                Path.Combine(GetRuntimeRoot(), "dotnet"), $"{MountedStartDirectory}/{StartProgramName}",
+                $"{MountedStartDirectory}/{StartSocketName}", (plan.UdpPort ?? 0).ToString(), plan.SocksPort.ToString(),
+            },
+        };
+        foreach (var argument in plan.Command)
             startInfo.ArgumentList.Add(argument);
 
         startInfo.Environment.Clear();
         foreach (var (name, value) in plan.Environment)
             startInfo.Environment[name] = value;
 
+        // It would leave a socket behind that the game's own runtime can't replace. Sanabi.SandboxStart removes this again.
+        startInfo.Environment["DOTNET_EnableDiagnostics"] = "0";
+
         // From this thread, which lives as long as the process: --die-with-parent is about the thread that started it.
         using var game = Process.Start(startInfo)!;
         game.StandardInput.Close();
+
+        if (WaitForSockets(startListener, game) is not { } start)
+        {
+            game.WaitForExit();
+            return game.ExitCode != 0 ? game.ExitCode : FailureExitCode;
+        }
+
+        var (startConnection, udpSocket, socksListener) = start;
+        Directory.Delete(startDirectory, recursive: true);
 
         _ = Task.Run(() => ForwardTcpAsync(socksListener, directory, cancel.Token));
         _ = Task.Run(async () =>
@@ -130,26 +160,71 @@ internal static class SanabiSandboxHost
                 game.Kill(entireProcessTree: true);
         });
 
+        // Everything is ready, and the game can take over.
+        using (startConnection)
+            startConnection.Send([1]);
+
         game.WaitForExit();
         cancel.Cancel();
         return game.ExitCode;
     }
 
     /// <summary>
-    ///     The one thing that must not go wrong unnoticed: were this still the normal network, the game would have it too.
+    ///     Writes what the sandbox starts first. All of it is gone once the game runs.
     /// </summary>
-    private static void EnsureNetworkIsIsolated(string launcherNetwork)
+    private static Socket PrepareStart(string directory)
     {
-        // The first line of the routes is a header.
-        if (string.IsNullOrEmpty(launcherNetwork) || GetNetworkNamespace() == launcherNetwork || File.ReadAllLines("/proc/net/route").Length > 1)
-            throw new SanabiSandboxException("The network isn't isolated.");
+        Directory.CreateDirectory(directory);
+
+        using (var program = typeof(SanabiSandboxHost).Assembly.GetManifestResourceStream(StartProgramName)!)
+        using (var file = File.Create(Path.Combine(directory, StartProgramName)))
+            program.CopyTo(file);
+
+        var version = Environment.Version;
+        File.WriteAllText(
+            Path.Combine(directory, Path.ChangeExtension(StartProgramName, ".runtimeconfig.json")),
+            $$$"""{"runtimeOptions": {"framework": {"name": "Microsoft.NETCore.App", "version": "{{{version.Major}}}.{{{version.Minor}}}.0"} } }""");
+
+        var listener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+        listener.Bind(new UnixDomainSocketEndPoint(Path.Combine(directory, StartSocketName)));
+        listener.Listen(1);
+        return listener;
     }
 
     /// <summary>
-    ///     Identifies the network that this process is in.
+    ///     Gets the sockets that were opened in the sandbox. Null if it ended before that.
     /// </summary>
-    public static string GetNetworkNamespace()
-        => new FileInfo("/proc/self/ns/net").LinkTarget ?? throw new SanabiSandboxException("The current network is unknown.");
+    private static (Socket Connection, Socket Udp, Socket Socks)? WaitForSockets(Socket listener, Process game)
+    {
+        while (!listener.Poll(TimeSpan.FromMilliseconds(50), SelectMode.SelectRead))
+        {
+            if (game.HasExited)
+                return null;
+        }
+
+        var connection = listener.Accept();
+        try
+        {
+            var data = new byte[256];
+            Span<int> descriptors = stackalloc int[2];
+            var length = SanabiSandboxNative.ReceiveWithDescriptors(connection, data, descriptors);
+
+            // The one thing that must not go wrong unnoticed: in the normal network, the game could reach everything.
+            var network = new FileInfo("/proc/self/ns/net").LinkTarget;
+            if (network == null || !network.StartsWith("net:[", StringComparison.Ordinal) || Encoding.UTF8.GetString(data, 0, length) == network)
+                throw new SanabiSandboxException("The network isn't isolated.");
+
+            return (connection, Take(descriptors[0]), Take(descriptors[1]));
+        }
+        catch
+        {
+            // Without an answer, the game isn't started.
+            connection.Dispose();
+            throw;
+        }
+
+        static Socket Take(int descriptor) => new(new SafeSocketHandle(descriptor, ownsHandle: true));
+    }
 
     /// <summary>
     ///     The folder of the .NET installation that runs the launcher. The game uses the same one.

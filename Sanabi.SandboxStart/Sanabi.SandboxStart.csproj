@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <Import Project="../Launcher.props" />
+
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <!-- The game could read this name in the list of processes. -->
+        <AssemblyName>start</AssemblyName>
+        <RootNamespace>Sanabi.SandboxStart</RootNamespace>
+        <Nullable>enable</Nullable>
+        <IsPackable>false</IsPackable>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <!-- Only the program itself is used, so nothing else should end up next to the launcher. -->
+        <UseAppHost>false</UseAppHost>
+        <GenerateRuntimeConfigurationFiles>false</GenerateRuntimeConfigurationFiles>
+        <GenerateDependencyFile>false</GenerateDependencyFile>
+        <NoWarn>CA1416</NoWarn>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <Compile Include="../SS14.Launcher/Models/SanabiSandbox/SanabiSandboxNative.cs" Link="SanabiSandboxNative.cs" />
+    </ItemGroup>
+
+</Project>

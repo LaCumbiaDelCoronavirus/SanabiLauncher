@@ -85,7 +85,7 @@ internal sealed class SanabiSandboxRequests : IDisposable
         new Thread(Read) { IsBackground = true, Name = "Sandbox requests" }.Start();
     }
 
-    private const string MountedDirectory = "/run/launcher";
+    public const string MountedDirectory = "/run/launcher";
     private const string MountedPipePath = $"{MountedDirectory}/{PipeName}";
 
     /// <summary>Goes in front of the game's PATH, so that <c>xdg-open</c> is ours.</summary>

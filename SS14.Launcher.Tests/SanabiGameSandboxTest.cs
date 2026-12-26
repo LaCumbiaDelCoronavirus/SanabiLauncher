@@ -294,6 +294,29 @@ public sealed class SanabiGameSandboxTest
         Assert.That(after.ExecuteScalar<long>("SELECT COUNT(*) FROM RunningClient"), Is.Zero);
     }
 
+    /// <summary>
+    ///     What <c>Sanabi.SandboxStart</c> did before it became the game must not be there anymore.
+    /// </summary>
+    [Test]
+    public async Task NothingIsLeftOfTheStart()
+    {
+        var output = await RunAsync("""
+            echo "files: $(ls -A /run/launcher/start; ls -A /tmp | grep -v '^sandbox-test')"
+            echo "variables: $(env | grep -c EnableDiagnostics)"
+            echo "processes: $(cat /proc/[0-9]*/comm | grep -vxE 'bwrap|bash|SS14.Loader|cat|grep' | tr '\n' ' ')"
+            echo "open: $(ls -l /proc/$$/fd | grep -cE 'socket:|start')"
+            echo "arguments: $(tr '\0' ' ' < /proc/1/cmdline)"
+            """);
+
+        Assert.That(output, Does.Contain("files: \n"));
+        Assert.That(output, Does.Contain("variables: 0\n"));
+        Assert.That(output, Does.Contain("processes: \n"));
+        Assert.That(output, Does.Contain("open: 0\n"));
+
+        // Where things are outside of the sandbox.
+        Assert.That(output, Does.Contain("arguments: /").And.Not.Contain(_compositor.Path).And.Not.Contain("/run/user"));
+    }
+
     [Test]
     public async Task EndsWithTheLauncher()
     {
@@ -370,7 +393,7 @@ public sealed class SanabiGameSandboxTest
             using var session = (IDisposable)Activator.CreateInstance(sessionType)!;
             using var process = await (Task<Process?>)launch.Invoke(connector,
                 [new ContentLaunchInfo(0, [("Robust", engineVersion)]), Array.Empty<string>(), new List<(string, string)>(), null, session, false, null])!;
-            Assert.That(Path.GetFileName(process!.StartInfo.FileName), Is.EqualTo("bwrap"));
+            Assert.That(process!.StartInfo.ArgumentList, Does.Contain(SanabiSandboxHost.Argument));
             await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(20));
 
             var capture = (SanabiClientOutputCapture)sessionType.GetProperty("ClientOutput")!.GetValue(session)!;
