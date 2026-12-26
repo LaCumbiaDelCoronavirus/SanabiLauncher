@@ -2,6 +2,9 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Headless.NUnit;
@@ -9,9 +12,13 @@ using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using NUnit.Framework;
+using Splat;
 using SS14.Launcher.Models;
+using SS14.Launcher.Models.Data;
+using SS14.Launcher.Models.Logins;
 using SS14.Launcher.Models.SanabiSandbox;
 using SS14.Launcher.Tests;
+using SS14.Launcher.Utility;
 using SS14.Launcher.ViewModels.MainWindowTabs;
 using SS14.Launcher.Views;
 using SS14.Launcher.Views.MainWindowTabs;
@@ -47,6 +54,78 @@ public sealed class SanabiSandboxUiTest
         Dispatcher.UIThread.RunJobs();
         Assert.That((closed, window.IsVisible), Is.EqualTo((!launcherNeeded, launcherNeeded)));
         window.Close();
+    }
+
+    /// <summary>
+    ///     From what the game wrote to the pipe to the request to the new server. <c>SanabiGameSandboxTest</c> covers how it
+    ///         gets there.
+    /// </summary>
+    [AvaloniaTest]
+    [Platform("Linux")]
+    public async Task GoesToAnotherServerOnceTheGameClosed()
+    {
+        // The other server never answers, so that the launcher keeps showing that it's connecting.
+        var handler = new SanabiRecordingHttpHandler(async (request, cancel) =>
+        {
+            if (request.RequestUri!.Host == "other.example.com")
+                await Task.Delay(Timeout.Infinite, cancel);
+
+            return SanabiUiTestApp.Answer(request);
+        });
+        var (window, viewModel) = SanabiUiTestApp.Start(handler);
+        LogIn();
+
+        var directory = Directory.CreateTempSubdirectory("sandbox-ui").FullName;
+        using var requests = new SanabiSandboxRequests(directory, directory, serverHost: null);
+        var sandbox = (SanabiGameSandbox)RuntimeHelpers.GetUninitializedObject(typeof(SanabiGameSandbox));
+        typeof(SanabiGameSandbox).GetProperty(nameof(SanabiGameSandbox.Requests))!.SetValue(sandbox, requests);
+
+        try
+        {
+            using var game = new Connector.SandboxedGame();
+            window.Close();
+            Assert.That(window.IsVisible, Is.False);
+
+            await File.WriteAllTextAsync(Path.Combine(directory, "requests"),
+                $"redial\tR{Hex("The server is full")}\tC{Hex("ss14://other.example.com:1213")}\n");
+            Assert.That(handler.Requests.Any(IsToOtherServer), Is.False);
+
+            game.LauncherNeeded = await Connector.RedialFromSandboxAsync(sandbox);
+            game.Dispose();
+            await SanabiUiTestApp.WaitFor(() => handler.Requests.Any(IsToOtherServer));
+
+            Assert.That(window.IsVisible, Is.True);
+            Assert.That(viewModel.ConnectingVM!.StatusText, Does.Contain("The server is full"));
+        }
+        finally
+        {
+            viewModel.ConnectingVM?.Cancel();
+            window.Close();
+            Directory.Delete(directory, recursive: true);
+        }
+
+        static bool IsToOtherServer(SanabiRecordingHttpHandler.Request request)
+            => request.Uri.AbsoluteUri == "http://other.example.com:1213/info";
+
+        static string Hex(string text) => Convert.ToHexString(Encoding.UTF8.GetBytes(text));
+    }
+
+    private static void LogIn()
+    {
+        var id = Guid.NewGuid();
+        Locator.Current.GetRequiredService<DataManager>().AddLogin(new LoginInfo
+        {
+            UserId = id,
+            Username = "stored",
+            Token = new LoginToken("token", DateTimeOffset.UtcNow.AddDays(30)),
+        });
+
+        var logins = Locator.Current.GetRequiredService<LoginManager>();
+        var account = (LoginManager.ActiveLoginData)logins.Logins.Lookup(id).Value;
+        account.SupportedAuthServers = [new AuthServerInfo(ConfigConstants.AuthUrl)]; // Or they'd be read from the disk.
+        account.SetStatus(AccountLoginStatus.Available);
+        // SetActiveAccount would load the account's settings from the disk.
+        typeof(LoginManager).GetProperty(nameof(LoginManager.ActiveAccount))!.SetValue(logins, account);
     }
 
     [AvaloniaTest]

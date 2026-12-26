@@ -61,7 +61,7 @@ public partial class Connector
     ///         with the same commands.
     /// </summary>
     /// <returns>Whether it did ask for one.</returns>
-    private static async Task<bool> RedialFromSandboxAsync(SanabiGameSandbox sandbox)
+    internal static async Task<bool> RedialFromSandboxAsync(SanabiGameSandbox sandbox)
     {
         await Task.Delay(RedialGrace);
         if (sandbox.Requests.Redial is not { } redial)
