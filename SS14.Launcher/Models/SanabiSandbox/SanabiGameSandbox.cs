@@ -270,6 +270,8 @@ internal sealed class SanabiGameSandbox : IDisposable
         ReadOnly(startInfo.ArgumentList[0]); // The engine.
         ReadOnly(startInfo.ArgumentList[2]); // The key it's signed with.
 
+        // TODO: Give the game a database with only the version it runs. This one has the content of every server the user
+        // played on, which tells a server where else they go. Copying it all would make each launch slower, so measure that.
         var content = startInfo.Environment["SS14_LOADER_CONTENT_DB"]!;
         ReadOnly(content);
         ReadOnly(content + "-wal");
@@ -280,6 +282,9 @@ internal sealed class SanabiGameSandbox : IDisposable
             if (value != null && (name == "SS14_LOADER_OVERLAY_ZIP" || name.StartsWith("ROBUST_MODULE_", StringComparison.Ordinal)))
                 ReadOnly(value);
         }
+
+        // TODO: Keep the folder of servers that use another name than "Space Station 14" too, see GetGameDataDirectory. The
+        // settings made on those are lost when the game exits. The name must not lead out of the folder they're all in.
 
         // The user's settings and replays. These are data to the engine, it runs nothing from there.
         var gameData = GetGameDataDirectory();
@@ -297,6 +302,9 @@ internal sealed class SanabiGameSandbox : IDisposable
             // Not the real folder: code is loaded from it, so the game could leave something for a launch without sandbox.
             arguments.AddRange(["--dir", LauncherPaths.SanabiExtractedModZipsPath]);
         }
+
+        // TODO: Discord's status doesn't work in the sandbox, as its socket (discord-ipc-0) isn't there. Don't just mount it:
+        // it takes other commands too. It needs a filter that only lets the status through, like the one for sound.
 
         // Only these pipes, not the launcher's own one, which takes commands. TMPDIR isn't passed on, hence /tmp.
         foreach (var name in pipeNames)

@@ -52,6 +52,9 @@ internal sealed class SanabiNestedDisplay : IDisposable
     /// <exception cref="SanabiSandboxException">It doesn't work.</exception>
     public static async Task<SanabiNestedDisplay> StartAsync(string program, string directory, CancellationToken cancel)
     {
+        // TODO: Copying and pasting between the game and other programs doesn't work on X11: cage has a clipboard of its own,
+        // which isn't connected to that of X11. Whatever connects them must not let the game read it unless the user pastes.
+
         var startInfo = new ProcessStartInfo(program, ["-d", "--", "/bin/sh", "-c", WaitingScript])
         {
             RedirectStandardInput = true,

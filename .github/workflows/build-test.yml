@@ -62,6 +62,8 @@ jobs:
       run: dotnet test SS14.Launcher.UiTests/SS14.Launcher.UiTests.csproj -v n
 
   # Their bubblewrap versions and folder layouts. The kernel is Ubuntu's.
+  # TODO: Also test NixOS, whose folders are the most different, and ARM (ubuntu-24.04-arm): the system call filter for it
+  # has only been tried in a simulation. And X11 with the real cage, as the tests use a script in its place.
   sandbox:
     strategy:
       fail-fast: false

@@ -51,6 +51,7 @@ internal static class SanabiSandboxCheck
     };
 
     // Based on one of the above, but packages can't be installed like that.
+    // TODO: Say how to do it on these too. The settings only name the package, which doesn't help much there.
     private static readonly string[] ImmutableSystems = ["steamos", "nixos"];
 
     /// <summary>

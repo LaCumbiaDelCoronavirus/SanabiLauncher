@@ -58,6 +58,8 @@ public partial class Connector
     private const int FirstUnreservedPort = 1024;
 
     // What the game asked for right before it closed may not have been read yet.
+    // TODO: Wait until the pipe is empty instead. Only one request is read every 100 ms, so if the game sends a few others
+    // right before this one, it's read too late and the user stays where they are.
     private static readonly TimeSpan RedialGrace = TimeSpan.FromMilliseconds(300);
 
     /// <summary>
@@ -92,6 +94,8 @@ public partial class Connector
     /// </summary>
     private bool ShouldSandbox(ClientSession session)
         // On other systems the setting isn't shown, but could have been copied from one with Linux.
+        // TODO: A sandbox for Windows, where most players are. AppContainer is the closest thing there: no files or network
+        // unless allowed. The routes and requests could stay as they are, the rest is Linux only. Then macOS.
         => session.IsSandboxed ??= OperatingSystem.IsLinux() && _cfg.GetCVar(SanabiCVars.SandboxGame);
 
     internal sealed partial class ClientSession

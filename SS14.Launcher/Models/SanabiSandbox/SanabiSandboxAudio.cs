@@ -77,6 +77,7 @@ internal static class SanabiSandboxAudio
     /// </summary>
     public static string? FindServerSocket()
     {
+        // TODO: PULSE_SERVER can also be a list, or a server on the network. The game is silent then, and only that.
         const string prefix = "unix:";
         var configured = Environment.GetEnvironmentVariable("PULSE_SERVER");
         if (configured != null && configured.StartsWith(prefix, StringComparison.Ordinal))

@@ -98,6 +98,9 @@ internal sealed class SanabiSandboxNetwork : IDisposable
             var addresses = await ResolveAsync(destination, cancel);
             var address = addresses.FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork) ?? addresses[0];
 
+            // TODO: Take the kind of address that the launcher's own request for the server's info ended up using. Where IPv4
+            // is the worse route, the game lags more than without the sandbox. Don't send anything new to find out.
+
             // Connected, so that nobody else's datagrams are accepted.
             server = new Socket(address.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
             await server.ConnectAsync(new IPEndPoint(address, port), cancel);
@@ -136,6 +139,9 @@ internal sealed class SanabiSandboxNetwork : IDisposable
                 return;
             }
 
+            // TODO: Measure this in the running launcher while it's busy, e.g. loading the server list. With a server on the
+            // same computer and nothing else to do, the whole way through the sandbox adds 0.1 to 0.2 ms per direction. If
+            // the launcher holds packets up, let SanabiSandboxHost have the socket, as it does for sound.
             await SanabiSandboxDatagrams.RunAsync(stream, _server, peer: null, cancel);
         }
         catch (Exception e) when (e is OperationCanceledException or IOException or SocketException or ObjectDisposedException)
@@ -277,6 +283,8 @@ internal sealed class SanabiSandboxNetwork : IDisposable
         {
             // The proxy looks the name up, as looking it up here would tell the network about it. So if the proxy itself is
             // on this computer or the local network, connects from there and allows that, a name could lead there too.
+            // TODO: Close that gap. SOCKS5 doesn't say which address the proxy connected to, and refusing all proxies on this
+            // computer would also refuse Tor and many VPN programs.
             // No fallback to a direct connection.
             return await SanabiProxyClient.Socks5ConnectAsync(proxy, destination.Host.Trim('[', ']'), port, cancel);
         }
@@ -351,6 +359,9 @@ internal sealed class SanabiSandboxNetwork : IDisposable
     /// </summary>
     internal static bool IsOwn(IPAddress address, IEnumerable<IPAddress> ownAddresses)
     {
+        // TODO: Find out the router's address too, by asking the router (UPnP or NAT-PMP). Don't ask a website for it: that
+        // would be a request that vanilla doesn't make.
+
         const int ipv6NetworkLength = 8; // In bytes. Local networks have at least that many addresses to themselves.
 
         if (address.IsIPv4MappedToIPv6)

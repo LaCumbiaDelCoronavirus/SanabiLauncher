@@ -44,6 +44,10 @@ internal static class SanabiSandboxSeccomp
     private const uint NetlinkFamily = 16;
     private static readonly uint[] AllowedNetlinkProtocols = [0, 15];
 
+    // TODO: List what is allowed instead. With a list of what is denied, system calls that a newer kernel adds are allowed
+    // until somebody adds them here. It needs all that .NET, the graphics drivers and WebView's browser use, on both
+    // architectures. Until then, look through the new ones from time to time.
+
     private sealed record Numbers(uint Architecture, uint Socket, uint[] Links, uint[] Denied);
 
     private static readonly Numbers X64 = new(0xC000003E, 41, [88, 266], // symlink, symlinkat
