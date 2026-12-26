@@ -8,7 +8,12 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-24.04, ubuntu-26.04, windows-latest, macos-latest ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
 
     steps:
     - uses: actions/checkout@v7
@@ -28,16 +33,70 @@ jobs:
       run: dotnet restore
     - name: Build
       run: dotnet build --configuration Release --no-restore
-    - name: Allow sandboxes
-      # For SanabiGameSandboxTest. Ubuntu only lets programs it knows create user namespaces, and its rules for bubblewrap
-      # don't allow a sandbox in another one. The last command checks that they are really gone.
+    - name: Install bubblewrap
+      # Only what a user would do too, or this wouldn't tell whether the sandbox works for them.
+      if: runner.os == 'Linux'
       run: |
         sudo apt-get update
         sudo apt-get install -y bubblewrap
-        sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-        sudo apparmor_parser --remove /etc/apparmor.d/bwrap-userns-restrict
-        bwrap --unshare-user --dev-bind / / -- bwrap --unshare-user --dev-bind / / -- true
+    - name: Allow bubblewrap
+      # What the launcher's settings say to do there.
+      if: matrix.os == 'ubuntu-24.04'
+      run: |
+        sudo apt-get install -y apparmor-profiles
+        ls -l /etc/apparmor.d/*bwrap* /usr/share/apparmor/extra-profiles/*bwrap* || true
+        sudo ln -s /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/
+        sudo systemctl reload apparmor
+    - name: Show the system
+      if: runner.os == 'Linux'
+      run: |
+        bwrap --version
+        sysctl kernel.apparmor_restrict_unprivileged_userns
+        sudo aa-status | grep -E 'bwrap|profiles are' || true
     - name: SS14.Launcher.Tests
       run: dotnet test SS14.Launcher.Tests/SS14.Launcher.Tests.csproj -v n
     - name: SS14.Launcher.UiTests
+      if: success() || failure()
       run: dotnet test SS14.Launcher.UiTests/SS14.Launcher.UiTests.csproj -v n
+
+  # Their bubblewrap versions and folder layouts. The kernel is Ubuntu's.
+  sandbox:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - image: debian:12
+          install: apt-get update && apt-get install -y bubblewrap git libicu72 procps
+        - image: debian:13
+          install: apt-get update && apt-get install -y bubblewrap git libicu76 procps
+        - image: fedora:latest
+          install: dnf install -y bubblewrap git libicu procps-ng findutils
+        - image: archlinux:latest
+          install: pacman -Syu --noconfirm bubblewrap git icu
+        - image: opensuse/tumbleweed:latest
+          install: zypper --non-interactive install bubblewrap git libicu tar gzip findutils
+    name: sandbox (${{ matrix.image }})
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    container:
+      image: ${{ matrix.image }}
+      options: --privileged
+
+    steps:
+    - name: Install dependencies
+      run: ${{ matrix.install }}
+    - uses: actions/checkout@v7
+      with:
+        submodules: 'recursive'
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v6
+      with:
+         dotnet-version: 10.0.x
+    - name: Sandbox tests
+      # Not as root, who may do more.
+      run: |
+        useradd --create-home player
+        install -d -m 700 -o player /run/user-player
+        chown -R player .
+        su player -c "export PATH='$PATH' DOTNET_ROOT='$DOTNET_ROOT' CI=true XDG_RUNTIME_DIR=/run/user-player && bwrap --version &&
+          dotnet test SS14.Launcher.Tests/SS14.Launcher.Tests.csproj -v n --filter 'FullyQualifiedName~SanabiGameSandboxTest|FullyQualifiedName~SanabiSandbox'"
