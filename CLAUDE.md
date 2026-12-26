@@ -146,12 +146,17 @@ With `SanabiCVars.SandboxGame` on (off by default), the game runs in a bubblewra
 found ways out of the engine's own one. What it protects is the user's computer: files, other programs, local network. The
 code is in `SS14.Launcher/Models/SanabiSandbox/`, launcher process only.
 - **Fail closed**: whatever can't be set up throws `SanabiSandboxException` and the game doesn't start. Never fall back to
-  starting it without the sandbox. The settings show the same checks (`SanabiSandboxCheck`) when the option is turned on. The
-  check nests two sandboxes like the game's, as Ubuntu's AppArmor rules for bubblewrap only allow the outer one.
+  starting it without the sandbox. The settings show the same checks (`SanabiSandboxCheck`) when the option is turned on, with
+  a command that fixes the problem where there is one.
 - **Everything is denied unless listed.** If the game needs another file, add that one in `SanabiGameSandbox.AddMounts`, not
   its folder. Writable mounts are for data only: never something that is run or loaded without the sandbox, like mods.
-- **Processes**: launcher → `bwrap` (empty network) → the launcher's own executable as `SanabiSandboxHost` → `bwrap`
-  (everything else) → loader. The host forwards the game's loopback traffic over Unix sockets to `SanabiSandboxNetwork` in
+- **Processes**: launcher → its own executable as `SanabiSandboxHost` → `bwrap` → `Sanabi.SandboxStart`, which becomes the
+  loader. That program opens two sockets in the sandbox's empty network, passes them out to the host and replaces itself, so
+  nothing of the launcher runs next to the game. It's embedded in the launcher, and its files are deleted before the game
+  starts. Only ever one sandbox: Ubuntu's AppArmor rules don't let what bubblewrap starts create another.
+- **Nothing is inherited**: the host drops every open file it got from the launcher, which may have them from whatever started
+  it. The game would keep them, whatever the sandbox hides. Only `OpenInheritable` files are passed on, to bubblewrap.
+- **Network**: the host forwards the game's loopback traffic over Unix sockets to `SanabiSandboxNetwork` in
   the launcher, which only lets it reach the game server and the auth server, through the game proxy if there is one. A
   server must not be able to name an address on the local network. No launcher means no network, so the game ends with it:
   closing the window only hides it while a sandboxed game runs (`MainWindow.Sanabi.cs`).
@@ -166,7 +171,8 @@ code is in `SS14.Launcher/Models/SanabiSandbox/`, launcher process only.
   and the game's own folder open only after the user agreed. Going to another server is done once the game closed. Treat
   every line as an attacker's.
 
-`SanabiGameSandboxTest` tries to get out with shell scripts, `SanabiSandboxFilterTest` covers sound and requests. The engine
+`SanabiGameSandboxTest` tries to get out with shell scripts, `SanabiSandboxFilterTest` covers sound and requests. CI runs them on
+Ubuntu, set up like a user would, and in containers of other distributions. Don't loosen anything there to make them pass. The engine
 isn't in there, so after changing what the game can see or ask for, also start a real server's content in the sandbox.
 
 ### Footprint

@@ -40,11 +40,10 @@ jobs:
         sudo apt-get update
         sudo apt-get install -y bubblewrap
     - name: Allow bubblewrap
-      # What the launcher's settings say to do there.
+      # What the launcher's settings say to do there: see SanabiSandboxCheck.AllowInAppArmorCommand.
       if: matrix.os == 'ubuntu-24.04'
       run: |
         sudo apt-get install -y apparmor-profiles
-        ls -l /etc/apparmor.d/*bwrap* /usr/share/apparmor/extra-profiles/*bwrap* || true
         sudo ln -s /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/
         sudo systemctl reload apparmor
     - name: Show the system
@@ -66,15 +65,15 @@ jobs:
       matrix:
         include:
         - image: debian:12
-          install: apt-get update && apt-get install -y bubblewrap git libicu72 procps
+          install: apt-get update && apt-get install -y bubblewrap curl git libicu72 procps
         - image: debian:13
-          install: apt-get update && apt-get install -y bubblewrap git libicu76 procps
+          install: apt-get update && apt-get install -y bubblewrap curl git libicu76 procps
         - image: fedora:latest
-          install: dnf install -y bubblewrap git libicu procps-ng findutils
+          install: dnf install -y bubblewrap git libicu procps-ng findutils util-linux
         - image: archlinux:latest
           install: pacman -Syu --noconfirm bubblewrap git icu
         - image: opensuse/tumbleweed:latest
-          install: zypper --non-interactive install bubblewrap git libicu tar gzip findutils
+          install: zypper --non-interactive install --no-recommends bash bubblewrap coreutils curl findutils gawk git grep gzip libicu procps shadow tar util-linux
     name: sandbox (${{ matrix.image }})
     runs-on: ubuntu-26.04
     timeout-minutes: 15

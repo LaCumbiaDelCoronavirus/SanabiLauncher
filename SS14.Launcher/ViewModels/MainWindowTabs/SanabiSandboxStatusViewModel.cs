@@ -47,7 +47,7 @@ public sealed class SanabiSandboxStatusViewModel : ViewModelBase
         if (problem != null)
             Log.Warning(problem, "The game can't be sandboxed here");
 
-        Show(problem, problem != null ? SanabiSandboxCheck.FindInstallCommand(problem.Problem) : null);
+        Show(problem, problem != null ? SanabiSandboxCheck.FindFixCommand(problem.Problem) : null);
     }
 
     internal void Show(SanabiSandboxException? problem, string? command)
@@ -59,7 +59,7 @@ public sealed class SanabiSandboxStatusViewModel : ViewModelBase
             SanabiSandboxProblem.BubblewrapMissing => Text(command != null ? "missing-command" : "missing"),
             SanabiSandboxProblem.BubblewrapOutdated => Text("outdated"),
             SanabiSandboxProblem.Blocked => Text("blocked") + "\n" + problem.Message,
-            SanabiSandboxProblem.BlockedByAppArmor => Text("apparmor"),
+            SanabiSandboxProblem.BlockedByAppArmor => Text(command != null ? "apparmor-command" : "apparmor"),
             SanabiSandboxProblem.CageMissing => Text(command != null ? "cage-command" : "cage"),
             _ => Text("other") + "\n" + problem.Message,
         };

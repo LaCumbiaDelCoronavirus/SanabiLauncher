@@ -72,17 +72,26 @@ public sealed class SanabiSandboxCheckTest
     [TestCase("ID=unknown", null)]
     [TestCase("", null)]
     public void InstallCommand(string osRelease, string? expected)
-        => Assert.That(SanabiSandboxCheck.FindInstallCommand(SanabiSandboxProblem.BubblewrapMissing, osRelease), Is.EqualTo(expected));
+        => Assert.That(SanabiSandboxCheck.FindFixCommand(SanabiSandboxProblem.BubblewrapMissing, osRelease), Is.EqualTo(expected));
 
     [TestCase("ID=ubuntu\nID_LIKE=debian", "sudo apt install cage")]
     [TestCase("ID=gentoo", null)]
     [TestCase("ID=\"rocky\"\nID_LIKE=\"rhel centos fedora\"", null)]
     public void InstallCommandForCage(string osRelease, string? expected)
-        => Assert.That(SanabiSandboxCheck.FindInstallCommand(SanabiSandboxProblem.CageMissing, osRelease), Is.EqualTo(expected));
+        => Assert.That(SanabiSandboxCheck.FindFixCommand(SanabiSandboxProblem.CageMissing, osRelease), Is.EqualTo(expected));
+
+    [TestCase("ID=ubuntu\nID_LIKE=debian", true)]
+    [TestCase("ID=linuxmint\nID_LIKE=\"ubuntu debian\"", true)]
+    [TestCase("ID=debian", false)]
+    public void AllowsBubblewrapInAppArmor(string osRelease, bool expected)
+    {
+        var command = SanabiSandboxCheck.FindFixCommand(SanabiSandboxProblem.BlockedByAppArmor, osRelease);
+        Assert.That(command, expected ? Does.Contain("bwrap-userns-restrict") : Is.Null);
+    }
 
     [Test]
-    public void OnlyInstallsWhatIsMissing()
-        => Assert.That(SanabiSandboxCheck.FindInstallCommand(SanabiSandboxProblem.BlockedByAppArmor, "ID=ubuntu"), Is.Null);
+    public void NoCommandForOtherProblems()
+        => Assert.That(SanabiSandboxCheck.FindFixCommand(SanabiSandboxProblem.Blocked, "ID=ubuntu"), Is.Null);
 
     [Test]
     [NonParallelizable] // Changes the environment.

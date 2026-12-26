@@ -301,10 +301,11 @@ public sealed class SanabiGameSandboxTest
     public async Task NothingIsLeftOfTheStart()
     {
         var output = await RunAsync("""
+            ls /proc/$$/fd > "$HOME/open"
             echo "files: $(ls -A /run/launcher/start; ls -A /tmp | grep -v '^sandbox-test')"
             echo "variables: $(env | grep -c EnableDiagnostics)"
-            echo "processes: $(cat /proc/[0-9]*/comm | grep -vxE 'bwrap|bash|SS14.Loader|cat|grep' | tr '\n' ' ')"
-            echo "open: $(ls -l /proc/$$/fd | grep -cE 'socket:|start')"
+            echo "processes: $(cat /proc/[0-9]*/comm | grep -vxE 'bwrap|bash|SS14.Loader|cat|grep|tr' | tr '\n' ' ')"
+            echo "open: $(grep -vxE '0|1|2|255' "$HOME/open" | wc -l)" # The last one is the shell's.
             echo "arguments: $(tr '\0' ' ' < /proc/1/cmdline)"
             """);
 
@@ -315,6 +316,22 @@ public sealed class SanabiGameSandboxTest
 
         // Where things are outside of the sandbox.
         Assert.That(output, Does.Contain("arguments: /").And.Not.Contain(_compositor.Path).And.Not.Contain("/run/user"));
+    }
+
+    [Test]
+    public async Task InheritsNothingFromTheLauncher()
+    {
+        var folder = SanabiSandboxNative.OpenInheritable(_directory);
+        try
+        {
+            const string script = "ls -l /proc/$$/fd /proc/1/fd | grep -oE '/.*sandbox-test[^/]*$'; echo done";
+            Assert.That(RunUnconfined(script), Does.Contain(_directory));
+            Assert.That((await RunAsync(script)).Trim(), Is.EqualTo("done"));
+        }
+        finally
+        {
+            SanabiSandboxNative.CloseDescriptor(folder);
+        }
     }
 
     [Test]

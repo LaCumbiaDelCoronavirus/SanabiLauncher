@@ -81,6 +81,10 @@ internal static class SanabiSandboxHost
 
     private static int Run(string directory)
     {
+        // Any library in the launcher can have left something open for its child processes, which this is one of. An open
+        // folder would be a way out of the sandbox.
+        SanabiSandboxNative.StopInheritance();
+
         // It has the login token in it, so don't leave it lying around.
         var planPath = Path.Combine(directory, PlanFileName);
         var plan = JsonSerializer.Deserialize(File.ReadAllBytes(planPath), SanabiSandboxJsonContext.Default.SanabiSandboxPlan)!;

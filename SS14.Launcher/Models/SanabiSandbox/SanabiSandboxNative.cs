@@ -57,8 +57,11 @@ internal static unsafe class SanabiSandboxNative
     [DllImport("libc", EntryPoint = "write", SetLastError = true)]
     private static extern nint Write(int descriptor, void* data, nuint length);
 
+    [DllImport("libc", EntryPoint = "fcntl", SetLastError = true)]
+    private static extern int ControlDescriptor(int descriptor, int command, int argument);
+
     [DllImport("libc", EntryPoint = "close")]
-    private static extern int Close(int descriptor);
+    public static extern int CloseDescriptor(int descriptor);
 
     /// <summary>
     ///     Creates a named pipe that only this user can use. Unlike .NET's ones it's a file that a shell can write to.
@@ -82,7 +85,21 @@ internal static unsafe class SanabiSandboxNative
 
         var line = (byte)'\n';
         Write(descriptor, &line, 1);
-        Close(descriptor);
+        CloseDescriptor(descriptor);
+    }
+
+    /// <summary>
+    ///     Keeps child processes from inheriting anything that is open now, except for the standard streams.
+    /// </summary>
+    public static void StopInheritance()
+    {
+        const int setDescriptorFlags = 2, closeOnExec = 1, lastStandardStream = 2;
+        foreach (var path in Directory.GetFileSystemEntries("/proc/self/fd"))
+        {
+            // Fails for the one that was used to list them.
+            if (int.TryParse(Path.GetFileName(path), out var descriptor) && descriptor > lastStandardStream)
+                ControlDescriptor(descriptor, setDescriptorFlags, closeOnExec);
+        }
     }
 
     /// <summary>

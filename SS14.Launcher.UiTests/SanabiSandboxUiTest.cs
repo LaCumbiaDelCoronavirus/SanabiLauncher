@@ -189,7 +189,19 @@ public sealed class SanabiSandboxUiTest
             var copy = view.FindControl<Button>("SandboxCopyCommand")!;
             Assert.That(copy.IsEffectivelyVisible, Is.True);
             copy.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Assert.That(await window.Clipboard!.GetTextAsync(), Is.EqualTo("sudo test"));
+
+            // Copying finishes on another thread.
+            string? copied = null;
+            for (var i = 0; i < 100 && copied == null; i++)
+            {
+                await Task.Delay(10);
+                copied = await window.Clipboard!.GetTextAsync();
+            }
+
+            Assert.That(copied, Is.EqualTo("sudo test"));
+
+            tab.SandboxStatus.Show(new SanabiSandboxException("") { Problem = SanabiSandboxProblem.BlockedByAppArmor }, "sudo test");
+            Assert.That(message.Text, Does.Contain("Run this in a terminal"));
 
             // Turned off right after another check started, whose result must not appear anymore.
             tab.SandboxGame = true;

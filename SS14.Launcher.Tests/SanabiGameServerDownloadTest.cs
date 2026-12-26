@@ -139,7 +139,7 @@ public sealed class SanabiGameServerDownloadTest : IDisposable
 
         await DownloadZipAsync(server, _session, withHash, _timeout.Token);
 
-        AssertRanges(server, [null, $"bytes={FileSize / 2}-{FileSize - 1}"]);
+        AssertContinued(server);
     }
 
     [Test]
@@ -153,7 +153,24 @@ public sealed class SanabiGameServerDownloadTest : IDisposable
         server.Sabotage = _ => Sabotage.None;
         await DownloadZipAsync(server, _session, withHash: true, _timeout.Token);
 
-        AssertRanges(server, [null, $"bytes={FileSize / 2}-{FileSize - 1}"]);
+        AssertContinued(server);
+    }
+
+    /// <summary>
+    ///     The second request asked for what was missing. Windows drops what wasn't read yet when a connection breaks, so
+    ///         that can be a bit more than the server didn't send.
+    /// </summary>
+    private static void AssertContinued(FakeDownloadServer server)
+    {
+        var ranges = server.Received.Select(request => request.Range).ToArray();
+        Assert.That(ranges, Has.Length.EqualTo(2));
+        Assert.That(ranges[0], Is.Null);
+        Assert.That(ranges[1], Does.Match($"^bytes=[0-9]+-{FileSize - 1}$"));
+
+        var start = int.Parse(ranges[1]!["bytes=".Length..].Split('-')[0]);
+        Assert.That(start, Is.GreaterThan(0).And.LessThanOrEqualTo(FileSize / 2));
+        if (!OperatingSystem.IsWindows())
+            Assert.That(start, Is.EqualTo(FileSize / 2));
     }
 
     [Test]
