@@ -88,18 +88,21 @@ public sealed class SanabiDownloadTest : IDisposable
         using var server = new FakeDownloadServer { File = FakeDownloadServer.RandomBytes(FileSize) };
         var hash = FakeDownloadServer.Sha256(server.File);
 
+        // Count what arrives, not what the server sends: whatever is still on its way when a connection is dropped is
+        // rightly asked for again, and on a slow machine even a healthy connection can be taken for stalled.
+        var counter = new CountingHandler();
+        using var http = new HttpClient(counter);
+
         // Get part of the way, then lose the connection for good.
         server.Sabotage = request => request < 8 ? Sabotage.None : Sabotage.Unavailable;
-        Assert.ThrowsAsync<HttpRequestException>(() => DownloadFileAsync(server, hash));
-
-        var sentBefore = server.BytesSent;
-        Assert.That(sentBefore, Is.InRange(FileSize / 10, FileSize - 1));
+        Assert.ThrowsAsync<HttpRequestException>(() => DownloadFileAsync(server, hash, http));
+        Assert.That(counter.BytesReceived, Is.InRange(FileSize / 10, FileSize - 1));
 
         server.Sabotage = _ => Sabotage.None;
-        var path = await DownloadFileAsync(server, hash);
+        var path = await DownloadFileAsync(server, hash, http);
 
         Assert.That(await File.ReadAllBytesAsync(path), Is.EqualTo(server.File));
-        Assert.That(server.BytesSent, Is.EqualTo(FileSize), "Downloaded something twice");
+        Assert.That(counter.BytesReceived, Is.EqualTo(FileSize), "Downloaded something twice");
     }
 
     [Test]
@@ -371,6 +374,33 @@ public sealed class SanabiDownloadTest : IDisposable
     }
 
     /// <summary>
+    ///     Counts the bytes of response bodies that were read.
+    /// </summary>
+    private sealed class CountingHandler() : DelegatingHandler(new SocketsHttpHandler())
+    {
+        public long BytesReceived;
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
+        {
+            var response = await base.SendAsync(request, cancel);
+
+            // Only used for its callback, it never times out.
+            var content = new StreamContent(new SanabiStallGuardStream(
+                await response.Content.ReadAsStreamAsync(cancel),
+                TimeSpan.MaxValue,
+                read => Interlocked.Add(ref BytesReceived, read)));
+
+            foreach (var (name, values) in response.Content.Headers)
+            {
+                content.Headers.TryAddWithoutValidation(name, values);
+            }
+
+            response.Content = content;
+            return response;
+        }
+    }
+
+    /// <summary>
     ///     Stands in for other connections of the same session that work fine.
     /// </summary>
     private sealed class BackgroundProgress : IAsyncDisposable
@@ -492,9 +522,9 @@ public sealed class SanabiDownloadTest : IDisposable
         }
     }
 
-    private Task<string> DownloadFileAsync(FakeDownloadServer server, string? hash)
+    private Task<string> DownloadFileAsync(FakeDownloadServer server, string? hash, HttpClient? http = null)
     {
-        return new SanabiFileDownloader(_http, _session, _directory, connections: 4)
+        return new SanabiFileDownloader(http ?? _http, _session, _directory, connections: 4)
             .DownloadAsync([server.Url + "file"], hash, null, _timeout.Token);
     }
 
